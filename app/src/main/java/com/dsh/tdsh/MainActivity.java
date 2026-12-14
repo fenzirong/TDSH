@@ -1906,6 +1906,19 @@ public class MainActivity extends Activity {
                     if (ok > 0) {
                         blankTicks = 0;
                         probeOkTicks++;
+                        /*
+                         * 页面恢复了、而且确实画出来了 —— 如果顶栏是白屏那几次
+                         * restoreTopBarForRecovery() 亮起来的（见下面 blankTicks 分支），
+                         * 就现在收掉它。否则一次瞬时的空白 tick 会让这条栏一直挂在
+                         * 屏幕顶部：用户既没要求它出现，也没有任何路径再把它收回去。
+                         * 只在这种"页面可见、且日志面板没露面"的干净状态下收，
+                         * 失败面板/报错状态下的顶栏必须留着（「重试」在那儿）。
+                         */
+                        if (topBar != null && topBar.getVisibility() == View.VISIBLE
+                                && webView != null && webView.getVisibility() == View.VISIBLE
+                                && (output == null || output.getVisibility() != View.VISIBLE)) {
+                            hideTopBar();
+                        }
                         return;
                     }
                     probeOkTicks = 0;
@@ -1913,6 +1926,12 @@ public class MainActivity extends Activity {
                     Log.i(TAG, "心跳：页面 20 秒内没有任何变动（连续第 " + blankTicks + " 次）");
                     if (blankTicks >= BLANK_TICKS_TO_RELOAD) {
                         blankTicks = 0;
+                        /*
+                         * 页面连续这么久一动不动 = 它确实没画出来。
+                         * 重载之前先把顶栏亮回来：重载本身也可能失败，
+                         * 而那一刻用户唯一能点的就是顶栏上的「设置」/「重试」。
+                         */
+                        restoreTopBarForRecovery();
                         autoReload("页面连续 " + (BLANK_TICKS_TO_RELOAD * RECONNECT_TICK_MS / 1000)
                                 + " 秒没有任何内容");
                     }
@@ -4564,11 +4583,77 @@ public class MainActivity extends Activity {
         uiHandler.postDelayed(this::forceRemoveSplash, SPLASH_MAX_MS);
     }
 
-    /** 兜底移除（不依赖任何动画回调）。 */
+    /**
+     * 兜底移除（不依赖任何动画回调），并且**顺手保证"屏幕上一定有能点的东西"**。
+     *
+     * <p>走到这里说明：前面所有正常路径（服务就绪、页面画出来、用户点一下、
+     * 收尾动画回调）都没能收掉开屏。此时屏幕上最坏的情况就是"一层黑 + 什么都没有"，
+     * 用户连「设置」都点不到 —— 除了卸载重装没有别的出路。所以这里补两道硬保险：
+     * <ol>
+     *   <li>WebView 不是可见的界面 → 让它可见（日志面板正在显示时不抢它的位置）；</li>
+     *   <li>界面还没真正起来 → 把顶栏（原生「设置」/「重试」）亮回来。</li>
+     * </ol>
+     *
+     * <p>怎么判断"界面已经起来了"：{@code WebView 可见 且 日志面板不显示} ——
+     * 这是正常路径下唯一的形态（见 onServerReady：output 置 GONE，handOver 里
+     * webView 置 VISIBLE）。所以正常启动时这条兜底**不会**把就绪后故意收起的
+     * 顶栏又弹回来（用户明确要求过：就绪后屏幕上不要那条栏）。
+     */
     private void forceRemoveSplash() {
+        // 兜底路径可能从任意线程撞进来；动 View 必须先回主线程
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            uiHandler.post(this::forceRemoveSplash);
+            return;
+        }
         try {
             if (splash != null) { splash.setVisibility(View.GONE); splash = null; }
         } catch (Throwable ignore) { }
+        boolean uiLive;
+        try {
+            uiLive = webView != null && webView.getVisibility() == View.VISIBLE
+                    && (output == null || output.getVisibility() != View.VISIBLE);
+        } catch (Throwable t) {
+            uiLive = false;                      // 连状态都读不出来 → 当作"没起来"，走恢复
+        }
+        if (uiLive) return;
+        // ① 界面本体：该露就得露，绝不留一层黑（日志面板在显示时不动它，别把日志盖掉）
+        try {
+            if (webView != null && webView.getVisibility() != View.VISIBLE
+                    && (output == null || output.getVisibility() != View.VISIBLE)) {
+                webView.setVisibility(View.VISIBLE);
+            }
+        } catch (Throwable ignore) { }
+        // ② 顶栏：「设置」/「重试」的唯一入口，必须回来
+        restoreTopBarForRecovery();
+    }
+
+    /**
+     * 把顶栏（原生「设置」/「重试」）**无条件**亮回来 —— 界面出问题时的唯一救命入口。
+     *
+     * <p>为什么抽成一个方法：所有"页面没画出来"的路径都要它（开屏兜底、白屏心跳、
+     * 前端自检上报）。散着写必然漏掉某一条，而漏掉的那一条就是"用户卡死"。
+     *
+     * <p>UI 线程安全（不在主线程就 post 回去）、幂等（重复调用只是再设一次同样的值）。
+     * 注意：只负责**显示**，从不隐藏 —— 隐藏只由 {@link #hideTopBar()} 在真正就绪时做。
+     */
+    private void restoreTopBarForRecovery() {
+        final Runnable r = () -> {
+            try {
+                if (topBar != null) {
+                    topBar.animate().cancel();   // 正在做 alpha 0 的收起动效时先掐掉
+                    topBar.setAlpha(1f);
+                    topBar.setVisibility(View.VISIBLE);
+                }
+            } catch (Throwable ignore) { }
+            try {
+                if (retryButton != null) retryButton.setVisibility(View.VISIBLE);
+            } catch (Throwable ignore) { }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            r.run();
+        } else {
+            runOnUiThread(r);
+        }
     }
 
     // ── 插件把前端卡死时的自救（配合 patch.js 的 bootWatchdog）──────────
@@ -4736,6 +4821,14 @@ public class MainActivity extends Activity {
                     + (detail == null || detail.isEmpty() ? "" : detail + "\n"));
             return;
         }
+        /*
+         * 页面自己报"启动不起来"= 用户眼前很可能就是一屏白 / 一屏黑。
+         * 在这里（而不是调用方）亮顶栏：位置就在 suppressBootWatchdog 之后，
+         * 被用户忽略的上报已经 return，绝不会把顶栏弹回来；
+         * 而下面每条真正的失败分支（WebView 太旧 / 自动停用 / 失败面板）
+         * 都会走到这里，屏幕上始终有可点的「设置」/「重试」。
+         */
+        restoreTopBarForRecovery();
         appendReport("  ⚠️ 前端自检：插件可能把界面卡住了\n"
                 + (detail == null || detail.isEmpty() ? "" : detail + "\n"));
 
@@ -5462,7 +5555,15 @@ public class MainActivity extends Activity {
          */
         @android.webkit.JavascriptInterface
         public void pluginBootFailed(final String detail) {
-            runOnUiThread(() -> onPluginBootFailed(detail == null ? "" : detail));
+            runOnUiThread(() -> {
+                /*
+                 * 注意：**这里不亮顶栏**。亮顶栏的动作挪进了 onPluginBootFailed()，
+                 * 且必须排在 suppressBootWatchdog 判断之后 —— 否则用户点过「显示界面」
+                 * 之后，每次被忽略的上报都会把顶栏再弹回来，而且再也不会被收掉。
+                 * 真正的失败分支（WebView 太旧 / 自动停用 / 失败面板）依旧立刻亮顶栏。
+                 */
+                onPluginBootFailed(detail == null ? "" : detail);
+            });
         }
 
         /** 前端确认界面正常渲染了 → 把"连续启动失败"与"自动自救"计数都清零。 */

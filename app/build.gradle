@@ -62,8 +62,20 @@ android {
          *   @deepseek-ai/dsh@latest，预发布与正式版都能装上。
          * 详见 CHANGELOG 的 v0.4.24-fz1。
          */
-        versionCode 76
-        versionName "0.4.24-fz1"
+        /*
+         * 0.4.25-fz1（本次）：运行时与开屏稳定化 —— TawcrootGate.mode() 默认值回到
+         *   PRoot（避免 PRoot / tawcroot 混用同一 rootfs 导致硬链接仓库错位、插件加载
+         *   失败；tawcroot 仍在设置页手动 opt-in，25s 探针与自动回落保留）；tools/patch.js
+         *   与 assets/dsh-mobile.js 逐字节对齐（找回 __dshLastMutAt 等 132 行修复，
+         *   bootWatchdog 恢复 innerText 与 25s 判据）；MainActivity 新增
+         *   restoreTopBarForRecovery() 接入 forceRemoveSplash / probeBlank /
+         *   onPluginBootFailed，异常时恢复原生「设置」「重试」；res/raw/keep.xml 保住
+         *   悬浮球贴纸与 launcher 图标不被 R8 资源收缩误删；TdshSplashView 深色底色对齐
+         *   0xFF0B0E10、横屏/分屏 HUD 安全钳制。
+         * 详见 CHANGELOG 的 v0.4.25-fz1。
+         */
+        versionCode 77
+        versionName "0.4.25-fz1"
 
         /*
          * 只保留中文与英文两种语言资源。

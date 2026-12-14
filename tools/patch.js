@@ -57,6 +57,11 @@
    */
   if (!document.documentElement) return;
   var root = document.documentElement;
+  /*
+   * "最后一次 DOM 变动"的初值（2026-11-17）。
+   * 原生侧判白屏要读它：没有初值的话，刚注入这几百毫秒会被当成"很久没动"。
+   */
+  try { W.__dshLastMutAt = Date.now(); } catch (e) { }
   var wasOpen = false;          // 设置弹窗上一次是否处于打开状态
 
   var CSS = [
@@ -2346,7 +2351,102 @@
      * 5 秒一次的带界扫描开销可以忽略（现在只扫抽屉和顶栏那一小圈），
      * 但能保证名字最终一定正确。
      */
-    every(guarded(sweepWorkspaceNames), 5000);
+    /*
+     * 2026-11-17：5 秒 → 20 秒。
+     * 真正的改名由上面那个 observer 在"变动发生的当帧"完成，这条只是兜底；
+     * 而它每次要跑几个属性子串选择器，长对话里属于纯开销。
+     */
+    every(guarded(sweepWorkspaceNames), 20000);
+  }
+
+  /*
+   * ══════════ 长对话渲染优化：给消息列表加 content-visibility ══════════
+   *
+   * <h3>为什么（用户报"长对话严重卡顿"）</h3>
+   * DSH 的会话页是把**所有消息**都留在 DOM 里的（没有虚拟列表）。几百上千条之后，
+   * 每来一个 token、每次滚动，浏览器都要为**整棵消息树**做样式计算与布局 ——
+   * 屏幕外那些根本看不见的消息也在参与排版，这是长对话越用越卡的根因之一。
+   *
+   * <p>{@code content-visibility: auto} 让浏览器**跳过屏幕外元素的渲染**：
+   * 它们在布局阶段按 {@code contain-intrinsic-size} 估个高度，滚到附近才算真的排版。
+   * 配上 {@code contain-intrinsic-size: auto 120px}，浏览器会记住每个元素上一次的
+   * 真实高度，滚动条不会因此乱跳。
+   *
+   * <h3>为什么敢自动认领"列表容器"</h3>
+   * 不能写死 DSH 的类名（换个版本就失效），所以用三个保守条件一起卡：
+   *   ① 子节点 ≥ 40（太短不需要优化）；
+   *   ② 这个元素确实是滚动容器（scrollHeight 明显大于 clientHeight）；
+   *   ③ 前几个子节点**类名一致**（是"同类项目的列表"，不是随便一个容器）。
+   * 满足的里面取"节点数 × 可视高度"最大的那个。认错了的后果只是少优化一个容器，
+   * 不会改坏布局 —— 我们只加两个 CSS 属性，不搬动任何节点。
+   *
+   * <h3>用户的退路</h3>
+   * 设置里「长对话渲染优化」可以关（{@code DshAndroid.longChatOpt()}）。
+   * 极少数机型上如果出现滚动位置跳动，关掉它刷新页面即可。
+   */
+  function patchLongChatRendering() {
+    try {
+      if (W.__dshLongChatPatched) return;
+      var A = W.DshAndroid;
+      var on = true;
+      try { if (A && A.longChatOpt) on = !!A.longChatOpt(); } catch (e) { }
+      if (!on) return;
+      // 老 WebView 没有这个属性：直接不装，等于不优化（不是报错）
+      if (!('contentVisibility' in document.documentElement.style)) return;
+      W.__dshLongChatPatched = true;
+
+      var list = null;          // 认出来的列表容器
+      var lastFind = 0;
+
+      function findList() {
+        var now = Date.now();
+        if (list && document.contains(list)) return list;
+        if (now - lastFind < 10000) return null;      // 找不到就 10 秒后再试，别每拍全扫
+        lastFind = now;
+        list = null;
+        var best = 0;
+        var cands;
+        try { cands = document.querySelectorAll('div,section,ul,main'); } catch (e) { return null; }
+        for (var i = 0; i < cands.length; i++) {
+          var el = cands[i];
+          var n = el.children.length;
+          if (n < 40) continue;
+          try {
+            if (el.scrollHeight <= el.clientHeight + 200) continue;
+            var c0 = el.children[0].className;
+            var same = true;
+            for (var j = 1; j < Math.min(n, 8); j++) {
+              if (el.children[j].className !== c0) { same = false; break; }
+            }
+            if (!same) continue;
+          } catch (e2) { continue; }
+          var score = n * (el.clientHeight || 1);
+          if (score > best) { best = score; list = el; }
+        }
+        return list;
+      }
+
+      function apply() {
+        var el = findList();
+        if (!el) return;
+        var kids = el.children;
+        for (var i = 0; i < kids.length; i++) {
+          var k = kids[i];
+          if (!k || k.nodeType !== 1) continue;
+          if (k.getAttribute('data-dsh-cv')) continue;
+          k.setAttribute('data-dsh-cv', '1');
+          try {
+            k.style.setProperty('content-visibility', 'auto');
+            // auto 关键字 = 记住上次渲染出来的真实高度，滚动条才不跳
+            k.style.setProperty('contain-intrinsic-size', 'auto 120px');
+          } catch (e) { }
+        }
+      }
+
+      apply();
+      // 新消息是增量插入的：3 秒补一次即可（每拍只遍历子节点，不做全文档扫描）
+      every(guarded(apply), 3000);
+    } catch (e) { }
   }
 
   function patchThemeReport() {
@@ -2615,6 +2715,22 @@ function patchDownloads() {
      * 放在网页侧就是同一层背景自己延伸，零接缝。
      */
     (function padForStatusBar() {
+      /*
+       * 缓存那个侧边栏元素（2026-11-17，长对话卡顿）。
+       *
+       * `document.querySelector('[class*="sidebarCol"]')` 是**属性子串选择器**：
+       * 每调用一次都要把全文档每个元素的 class 拿出来做子串匹配。长对话里
+       * DOM 上万节点，而这里原来**每 2 秒**调一次 —— 纯浪费。
+       * 元素很少变，缓存住；只有它被 React 重建（从文档里掉了）才重新找。
+       */
+      var sideEl = null;
+      function sidebarCol() {
+        try {
+          if (sideEl && document.contains(sideEl)) return sideEl;
+          sideEl = document.querySelector('[class*="sidebarCol"]');
+        } catch (e) { sideEl = null; }
+        return sideEl;
+      }
       function apply() {
         try {
           /* 后台/息屏时不写 DOM（同 pinRailBelowStatusBar 里的说明）。 */
@@ -2637,7 +2753,7 @@ function patchDownloads() {
             document.body.style.setProperty('padding-top', px, 'important');
             document.body.style.setProperty('box-sizing', 'border-box', 'important');
           }
-          var side = document.querySelector('[class*="sidebarCol"]');
+          var side = sidebarCol();
           if (side && side.style.paddingTop !== px) side.style.setProperty('padding-top', px, 'important');
         } catch (e) { }
       }
@@ -2645,6 +2761,8 @@ function patchDownloads() {
       every(guarded(apply), POLL_MS);
     })();
     patchThemeReport();
+    // 长对话渲染优化（见 patchLongChatRendering 的注释；设置里可关）
+    patchLongChatRendering();
     // 侧边栏工作区名改成"用户选的手机文件夹名"（见 patchWorkspaceNames 的注释）
     patchWorkspaceNames();
     // 记下当前会话（插件页一开，这个信息就再也问不出来了，见函数注释）
@@ -3007,20 +3125,34 @@ function patchDownloads() {
 
     try {
       obs = new MutationObserver(function (muts) {
-        // 一次最多处理 160 条：流式输出时变更可能几千条，全处理反而拖慢页面
-        var n = Math.min(muts.length, 160);
+        /*
+         * 顺手记一个"最后一次 DOM 变动时刻"（2026-11-17）。
+         *
+         * 原生侧判"白屏"以前是每 5 秒读一遍 document.body.textContent.length ——
+         * 那是 O(全部文本) 的，长对话里等于每 5 秒把几 MB 正文拼一遍字符串。
+         * 现在原生只需要问这个时间戳（O(1)），页面在动的时候一次都不用读正文。
+         */
+        if (muts.length) {
+          lastSignalAt = Date.now();
+          try { W.__dshLastMutAt = lastSignalAt; } catch (e) { }
+        }
+        /*
+         * 一次最多处理 60 条（原 160）：流式输出时变更可能有几千条，
+         * 而且**只有 characterData 才需要 ignoreNode**（判断是不是在输入框里打字）。
+         * 新增节点直接算"有动静"，不再对每条 addedNode 跑 closest() —— 
+         * 那个 closest 是长对话里最不该出现的每节点开销。
+         */
+        var n = Math.min(muts.length, 60);
         for (var i = 0; i < n; i++) {
           var m = muts[i];
           try {
-            if (ignoreNode(m.target)) continue;
             if (m.type === 'characterData') {
-              charHits++;
+              if (!ignoreNode(m.target)) charHits++;
             } else if (m.addedNodes && m.addedNodes.length) {
               nodeHits++;
             }
           } catch (e) { }
         }
-        if (muts.length) lastSignalAt = Date.now();
       });
       obs.observe(document.body || document.documentElement, {
         childList: true, subtree: true, characterData: true
@@ -3175,15 +3307,17 @@ function patchDownloads() {
     }
     function textOf(el) {
       /*
-       * ⚠️ 用 textContent，**不要**用 innerText（2026-12-07 启动卡顿优化）。
+       * ⚠️ 用 innerText，**不要**用 textContent（2026-12-14 回退）。
        *
-       * innerText 是"渲染后文本"：读它等于强迫浏览器先把 pending 的样式与布局
-       * 全部算完（仅对 #root 这一个子树也要同步 reflow）。这里每 1.2 秒读一次，
-       * 而读的时机正好是 React 启动阶段 —— 等于每 1.2 秒把首屏渲染打断一次。
-       * 我们要的只是"有没有内容 / 有没有失败文案"，textContent 是纯 DOM 树遍历，
-       * 零样式、零布局，判定结果完全够用。
+       * textContent 会把 <style>/<script>/display:none 里的文字也算进来 —— 那些东西
+       * 屏幕上根本看不见，可它们照样能凑够「正文 ≥ 12 字」，于是空白页 / 渲染坏掉的
+       * 页面会被判成「界面正常」：pageReady() 被骗着上报，白屏永远等不到那次重载恢复。
+       * （MainActivity.probeBlank 看到的 mut=0 重载循环就是这么来的。）
+       *
+       * 这个 watchdog 每 1.2 秒才读一次，innerText 那点同步布局的代价换来的是判据可信；
+       * 而且读到「界面起来了」就停表（见下面 25 秒那条），不会一直压着主线程。
        */
-      try { return (el && (el.textContent != null ? el.textContent : el.innerText)) || ''; } catch (e) { return ''; }
+      try { return (el && el.innerText) || ''; } catch (e) { return ''; }
     }
     /** 主界面正文 = #root 的文本**减去启动卡那一份**（启动卡在 #root 里面）。 */
     function appText() {
@@ -3223,30 +3357,6 @@ function patchDownloads() {
         return;
       }
       var waited = Date.now() - t0;
-      /*
-       * ★ 早退（2026-12-07 启动性能）：界面明明已经渲染出来了，就别再每 1.2 秒扫一遍 DOM。
-       *
-       * 判据与下面 25 秒那条**同源**（!card + 正文去空白 ≥ 12 字），门槛从 25 秒降到 3 秒：
-       * 正常机器上主界面 1~2 秒就出字了，此前要空转到第 25 秒才认 —— 中间空跑 ~20 拍，
-       * 每拍都把 #root 的文本拼一遍（长会话里这是实打实的浪费）。
-       *
-       * 没有启动卡 = 已经过了 loading 阶段，这时"有正文"就是唯一的正常信号。
-       * 报完 **return 且不再 setTimeout** —— 这一拍之后 watchdog 彻底停表。
-       *
-       * ⚠️ 这里**刻意不扫正文里的 FAIL 文案**（与下面 25 秒那条保持一致）：
-       * 会话正文里永久留着历史上的失败文案，拿它判"界面坏了"会把好界面判成坏
-       * （见上面 0.2.8.4 那次事故的说明）。FAIL 只认启动卡，以及"正文近空"时的兜底。
-       * 25s / 60s 的失败上报阈值一字未动。
-       */
-      if (!card && waited > 3000) {
-        var earlyText = appText();
-        if (earlyText.replace(/\s+/g, '').length >= 12) {
-          W.__dshBootReported = true;
-          // 界面正常 → 告诉 App 把"连续启动失败"计数清零（见 MainActivity.pageReady）
-          try { if (W.DshAndroid && W.DshAndroid.pageReady) W.DshAndroid.pageReady(); } catch (e) { }
-          return;                       // ← 停表：不再排下一拍
-        }
-      }
       if (waited > 25000) {
         var appLen = appText().replace(/\s+/g, '').length;
         if (appLen >= 12) {

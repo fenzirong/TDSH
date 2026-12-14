@@ -57,7 +57,8 @@ import android.view.animation.LinearInterpolator;
 public class TdshSplashView extends View {
 
     // ═══════════════════════ 配色 ═══════════════════════
-    private static final int DARK_BG = 0xFF04070A, DARK_INK = 0xFFFFFFFF, DARK_DIM = 0xFF8B95A5,
+    /** 必须与 {@code MainActivity.SPLASH_BG_DARK} 逐字节一致，否则冷启动那一刻会有色阶闪。 */
+    private static final int DARK_BG = 0xFF0B0E10, DARK_INK = 0xFFFFFFFF, DARK_DIM = 0xFF8B95A5,
             DARK_ACCENT = 0xFF4D6BFE, DARK_ACCENT_2 = 0xFF38BDF8, DARK_TRACK = 0x1FFFFFFF;
     private static final int LIGHT_BG = 0xFFEDEEEA, LIGHT_INK = 0xFF0B0F14, LIGHT_DIM = 0xFF5A625F,
             LIGHT_ACCENT = 0xFF3B5BFF, LIGHT_ACCENT_2 = 0xFF0EA5E9, LIGHT_TRACK = 0x1A000000;
@@ -335,11 +336,13 @@ public class TdshSplashView extends View {
         subBaseY = titleBaseY + dp(17f);
 
         hudPad = dp(36f);
-        // 底部读数：主锚点 h*0.78；小屏时至少让字标与进度条之间留出呼吸
-        hudY = Math.max(h * 0.78f, subBaseY + dp(52f));
+        // 底部读数：主锚点 h*0.78；小屏时至少让字标与进度条之间留出呼吸；
+        // 横屏 / 分屏时再压一个上界，保证状态字与胶囊不会顶进手势条甚至跑出屏幕
+        hudY = Math.min(Math.max(h * 0.78f, subBaseY + dp(52f)), h - dp(48f));
         barH = Math.max(2f, dp(3f));
         barHalf = barH * 0.5f;
-        barTop = hudY + dp(15f);
+        // 胶囊底边硬性留在 h - dp(24f) 之上（横屏、分屏、手势条三个场景共用同一条安全线）
+        barTop = Math.min(hudY + dp(15f), Math.max(0f, h - dp(24f) - barH));
 
         glowR = dp(128f);
         sheenW = dp(52f);
@@ -481,9 +484,14 @@ public class TdshSplashView extends View {
             if (onDone != null) postOrMain(onDone);
             return;
         }
+        if (collapsing) {
+            // 已经在收尾：只补挂一个还没人接的回调。绝不重置 collapseStart
+            // （那会让 380ms 的收尾包络重置、画面"倒带"），也不重挂 watchdog（会重复延时）。
+            if (onDone != null && collapseCb == null && !collapseDone) collapseCb = onDone;
+            return;
+        }
         final Runnable prev = collapseCb;
         if (prev != null && prev != onDone) {
-            // 极端情况被连调两次：两个回调都要跑到
             collapseCb = () -> {
                 try {
                     prev.run();
@@ -493,6 +501,12 @@ public class TdshSplashView extends View {
             };
         } else {
             collapseCb = onDone;
+        }
+        if (stopped) {
+            // 视图已经 stop / detach / 不可见：心跳已经停了，等 watchdog 那 440ms 纯属空耗，
+            // 立刻兑现，避免揭幕逻辑被拖慢甚至看起来卡住。
+            finishCollapse();
+            return;
         }
         collapsing = true;
         collapseStart = SystemClock.uptimeMillis();

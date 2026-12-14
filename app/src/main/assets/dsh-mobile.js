@@ -3307,15 +3307,17 @@ function patchDownloads() {
     }
     function textOf(el) {
       /*
-       * ⚠️ 用 textContent，**不要**用 innerText（2026-12-07 启动卡顿优化）。
+       * ⚠️ 用 innerText，**不要**用 textContent（2026-12-14 回退）。
        *
-       * innerText 是"渲染后文本"：读它等于强迫浏览器先把 pending 的样式与布局
-       * 全部算完（仅对 #root 这一个子树也要同步 reflow）。这里每 1.2 秒读一次，
-       * 而读的时机正好是 React 启动阶段 —— 等于每 1.2 秒把首屏渲染打断一次。
-       * 我们要的只是"有没有内容 / 有没有失败文案"，textContent 是纯 DOM 树遍历，
-       * 零样式、零布局，判定结果完全够用。
+       * textContent 会把 <style>/<script>/display:none 里的文字也算进来 —— 那些东西
+       * 屏幕上根本看不见，可它们照样能凑够「正文 ≥ 12 字」，于是空白页 / 渲染坏掉的
+       * 页面会被判成「界面正常」：pageReady() 被骗着上报，白屏永远等不到那次重载恢复。
+       * （MainActivity.probeBlank 看到的 mut=0 重载循环就是这么来的。）
+       *
+       * 这个 watchdog 每 1.2 秒才读一次，innerText 那点同步布局的代价换来的是判据可信；
+       * 而且读到「界面起来了」就停表（见下面 25 秒那条），不会一直压着主线程。
        */
-      try { return (el && (el.textContent != null ? el.textContent : el.innerText)) || ''; } catch (e) { return ''; }
+      try { return (el && el.innerText) || ''; } catch (e) { return ''; }
     }
     /** 主界面正文 = #root 的文本**减去启动卡那一份**（启动卡在 #root 里面）。 */
     function appText() {
@@ -3355,30 +3357,6 @@ function patchDownloads() {
         return;
       }
       var waited = Date.now() - t0;
-      /*
-       * ★ 早退（2026-12-07 启动性能）：界面明明已经渲染出来了，就别再每 1.2 秒扫一遍 DOM。
-       *
-       * 判据与下面 25 秒那条**同源**（!card + 正文去空白 ≥ 12 字），门槛从 25 秒降到 3 秒：
-       * 正常机器上主界面 1~2 秒就出字了，此前要空转到第 25 秒才认 —— 中间空跑 ~20 拍，
-       * 每拍都把 #root 的文本拼一遍（长会话里这是实打实的浪费）。
-       *
-       * 没有启动卡 = 已经过了 loading 阶段，这时"有正文"就是唯一的正常信号。
-       * 报完 **return 且不再 setTimeout** —— 这一拍之后 watchdog 彻底停表。
-       *
-       * ⚠️ 这里**刻意不扫正文里的 FAIL 文案**（与下面 25 秒那条保持一致）：
-       * 会话正文里永久留着历史上的失败文案，拿它判"界面坏了"会把好界面判成坏
-       * （见上面 0.2.8.4 那次事故的说明）。FAIL 只认启动卡，以及"正文近空"时的兜底。
-       * 25s / 60s 的失败上报阈值一字未动。
-       */
-      if (!card && waited > 3000) {
-        var earlyText = appText();
-        if (earlyText.replace(/\s+/g, '').length >= 12) {
-          W.__dshBootReported = true;
-          // 界面正常 → 告诉 App 把"连续启动失败"计数清零（见 MainActivity.pageReady）
-          try { if (W.DshAndroid && W.DshAndroid.pageReady) W.DshAndroid.pageReady(); } catch (e) { }
-          return;                       // ← 停表：不再排下一拍
-        }
-      }
       if (waited > 25000) {
         var appLen = appText().replace(/\s+/g, '').length;
         if (appLen >= 12) {

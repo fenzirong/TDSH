@@ -60,20 +60,30 @@ public final class TawcrootGate {
     }
 
     /**
-     * 用户选定的运行方式；默认 tawcroot，但这是一个**带安全闸门的默认**。
+     * 用户选定的运行方式；默认 {@code proot} —— PRoot 是**稳定的默认运行时**。
      *
-     * <p>首次启动时 {@link #ensureUsable} 会先跑 6 项探针自检（硬链接 / 符号链接 /
-     * execve / {@code /proc} / {@code /sdcard} 绑定 / pnpm），全过才真正启用 tawcroot ——
-     * 收益是省掉 PRoot 那条 ptrace 往返链（真机冷启动约快 3 倍）。任一项失败、二进制缺失、
-     * 或内核在 seccomp + SIGSYS 上直接把探针挂住（25 秒超时），都会交给 {@link #fallback}
-     * 把 {@code runtime_mode} **永久**改写成 {@code proot} 并记下原因，之后的启动
-     * 直接走 PRoot 不再重试 —— 直到用户在设置页手动重测，或 App 升级换了 versionCode。
+     * <p>为什么默认值必须是 PRoot：tawcroot 只是单进程内的 fake chroot，而 DSH 的运行时
+     * 是多路并行的 —— {@code MainActivity} / Region / Services 走 PRoot，若 {@code DshService}
+     * 单独切到 tawcroot，两边的硬链接仓库就不同（PRoot 用 {@code --link2symlink} 模拟，
+     * tawcroot 用自己的 {@code <rootfs>/../tawcroot} 仓库）：同一个文件在两条路径下互不可见、
+     * nlink 也对不上 → **混合运行时硬链接不兼容**，表现为 dsh web 起得来但插件加载失败。
+     * 更要命的是那 6 行探针只验证底层能力，探针一过就默认 tawcroot，会把设备**锁死**在
+     * tawcroot 上，即使 web/插件在它下面根本跑不通。
      *
-     * <p>只有连 SharedPreferences 都读不出来的极端情况，才用 PRoot 作最终兜底值。
+     * <p>所以默认值回到 {@link Env#RT_PROOT}：开箱即用、行为可预期。想拿 tawcroot 那
+     * 约 3 倍的冷启动收益（省掉 14 万次 ptrace 往返），由用户在设置页手动 opt-in；这条路
+     * 仍受安全闸门保护 —— {@link #ensureUsable} 先跑探针自检（硬链接 / 符号链接 / execve /
+     * {@code /proc} / {@code /sdcard} 绑定 / pnpm），全过才真正启用 tawcroot；任一项失败、
+     * 二进制缺失、或内核在 seccomp + SIGSYS 上直接把探针挂住（25 秒超时），都会交给
+     * {@link #fallback} 把 {@code runtime_mode} **永久**改写成 {@code proot} 并记下原因，
+     * 之后的启动直接走 PRoot 不再重试 —— 直到用户在设置页手动重测，或 App 升级换了
+     * versionCode。
+     *
+     * <p>连 SharedPreferences 都读不出来的极端情况，同样落到 PRoot。
      */
     public static String mode(Context c) {
         try {
-            return prefs(c).getString(KEY_MODE, Env.RT_TAWCROOT);
+            return prefs(c).getString(KEY_MODE, Env.RT_PROOT);
         } catch (Throwable t) {
             return Env.RT_PROOT;
         }

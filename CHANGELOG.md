@@ -6,6 +6,92 @@
 
 ---
 
+## v0.4.25-fz1
+
+（`versionCode 76 → 77`。**修的全是「装上了却用不了」** —— 进得去、但界面空白 / 插件不加载 /
+点不到「设置」。没有新功能，没有新依赖，不动安装命令；同签名，可直接覆盖安装，
+容器、API Key、白名单都不动。）
+
+五个坑互相叠加，单修任何一个都还是「看起来好了、其实没好」，所以一起发：
+
+| 症状 | 根因 | 修在哪 |
+| --- | --- | --- |
+| 进得去，插件加载失败 / 硬链接报错 | PRoot 与 tawcroot 混用同一 rootfs | `TawcrootGate.mode()` 默认值回到 PRoot |
+| 白屏误判、界面反复重载 | `tools/patch.js` 与产物 `assets/dsh-mobile.js` 不同步 | 两份逐字节对齐，`bootWatchdog` 恢复原判据 |
+| 顶栏没了，「设置」进不去，只能卸载重装 | 顶栏隐藏后没有任何恢复路径 | `restoreTopBarForRecovery()` 接进三条异常分支 |
+| 悬浮球贴纸 / 启动图标缺图 | R8 资源收缩把无显式引用的资源删了 | `app/src/main/res/raw/keep.xml` 显式保留 |
+| 冷启动闪一档色、横屏底部读数跑出手势条 | 开屏底色与 Activity 不一致 + HUD 没有上界 | 底色对齐 `0xFF0B0E10` + 安全钳制 |
+
+### ① 运行方式默认回到 PRoot（修复「进入后不可用」）
+
+tawcroot 只是单进程内的 fake chroot，而 DSH 的运行时是多路并行的：`MainActivity` / Region /
+Services 走 PRoot，`DshService` 若单独切到 tawcroot，两边的**硬链接仓库就不是同一个** ——
+PRoot 用 `--link2symlink` 模拟硬链接，tawcroot 用自己的 `<rootfs>/../tawcroot` 仓库，
+同一个文件在两条路径下互不可见、`nlink` 也对不上。表现就是 **dsh web 起得来，但插件加载失败**。
+
+更麻烦的是那 6 项探针（硬链接 / 符号链接 / execve / `/proc` / `/sdcard` 绑定 / pnpm）只验证**底层能力**，
+探针一过就默认 tawcroot，等于把设备**锁死**在 tawcroot 上 —— 哪怕 web 与插件在它下面根本跑不通。
+
+所以默认值改回 `Env.RT_PROOT`：开箱即用、行为可预期。tawcroot 仍在**设置页手动开启**，
+那条路的安全闸门一个没少：探针自检、25 秒超时、任一失败即由 `fallback` 把 `runtime_mode`
+永久改写成 `proot` 并记下原因（直到用户手动重测，或 App 升级换了 `versionCode`）。
+
+### ② 补丁不再被构建覆盖（修复白屏误判与循环重载）
+
+`tools/patch.js` 是补丁源，`app/src/main/assets/dsh-mobile.js` 是随包发布的产物，两者本该逐字节一致。
+这次对账发现产物被覆盖回旧版本，**丢了 132 行修复**（含 `__dshLastMutAt` 这组变更时间戳）——
+少了它，`bootWatchdog` 就分不清「页面静止」和「页面已经把该改的改完了」。
+
+- 两份文件重新逐字节对齐（`SHA-256` 完全相同）；
+- `bootWatchdog` 恢复 `innerText` 取值与 **25 秒**判据（此前退化成更早、更敏感的阈值）；
+- 结果：不再把「刚渲染完、还在等插件」误判成白屏，也就不会再触发循环重载。
+
+### ③ 顶栏状态机闭环（修复「设置」入口不可达）
+
+`MainActivity` 新增 `restoreTopBarForRecovery()`：无条件把原生顶栏（「设置」/「重试」）亮回来。
+它 UI 线程安全（不在主线程就 post）、幂等、**只负责显示，从不隐藏** —— 隐藏只由 `hideTopBar()`
+在真正就绪时做。接进三条异常路径：
+
+| 接入点 | 触发场景 |
+| --- | --- |
+| `forceRemoveSplash()` | 所有正常收开屏的路径都没走通，屏幕上最坏是「一层黑 + 什么都没有」 |
+| `probeBlank()` 的 `blankTicks` 分支 | 页面连续 20 秒毫无变动，重载前先把救命入口亮上 |
+| `onPluginBootFailed()` | 前端自检上报「插件把界面卡住」 |
+
+两个细节是刻意这么排的：
+
+1. `onPluginBootFailed()` 里的调用**排在 `suppressBootWatchdog` 判断之后** —— 用户点过「显示界面」之后，
+   被忽略的上报不会再把顶栏弹回来（弹回来就再也没人收它）。
+2. `probeBlank()` 的恢复分支反过来补了**收尾**：页面可见、且日志面板没露面时调 `hideTopBar()`，
+   避免一次瞬时空白让顶栏永久挂在顶部；失败面板 / 报错状态下的顶栏必须留着（「重试」在那儿）。
+
+### ④ R8 资源收缩不再误删悬浮球贴纸
+
+`shrinkResources` 会把「代码里没有显式引用」的资源当垃圾删掉，而悬浮球贴纸是按名字拼出来的
+（`ball_s*`），launcher 图标走 manifest。新增 `app/src/main/res/raw/keep.xml` 显式钉住：
+
+```xml
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ball_s*,@drawable/ic_whale_mark,@mipmap/ic_launcher*" />
+```
+
+### ⑤ 开屏 UI 细节
+
+- `TdshSplashView.DARK_BG` 从 `0xFF04070A` 对齐到 `0xFF0B0E10` —— 与 `MainActivity.SPLASH_BG_DARK`
+  逐字节一致，冷启动那一刻不再有色阶闪；
+- 底部 HUD 加**上界**钳制（`h - dp(48f)`），进度胶囊底边硬性留在 `h - dp(24f)` 之上：
+  横屏、分屏、手势条三个场景共用同一条安全线，读数不会顶进手势条甚至跑出屏幕；
+- `collapse()` 加两道短路：已在收尾时只补挂回调（不重置 380ms 收尾包络、不重挂 watchdog，
+  否则画面会「倒带」）；视图已 `stop` / detach 时直接兑现，不再等那 440ms 空耗。
+
+### 验证
+
+- 冷启动：开屏 → 界面出现，**顶栏不出现**；点「设置」可进，返回正常。
+- 断网 / 后端起不来：界面 20 秒无变动后，顶栏自动带着「设置」「重试」回来，不再是一屏黑。
+- 设置页确认「运行方式」显示 PRoot；手动切 tawcroot 后仍能探针自检并在失败时回落。
+- `tools/patch.js` 与 `app/src/main/assets/dsh-mobile.js` 的 SHA-256 必须相同。
+- 悬浮球贴纸、启动图标、关于页鲸鱼标记全部正常显示（不被资源收缩删掉）。
+
 ## v0.4.24-fz1
 
 （`versionCode 75 → 76`。**只改首次初始化时的一条 npm 安装命令，不改任何功能行为** —— 同签名，可直接覆盖安装，
