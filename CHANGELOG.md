@@ -6,6 +6,35 @@
 
 ---
 
+## v1.0.1
+
+（`versionCode 78 → 79`。修复 `@deepseek-ai/dsh@0.2.2-rc.5` 侧边栏打开异常：
+新增 `data-dsh-native-drawer` / `data-dsh-legacy-drawer` 双模式隔离，检测到 rc.5 原生抽屉后
+不再隐藏原生侧栏开关、不再叠加自制 `#dsh-rail-btn` / `fixed+translateX` / 二次点击遮罩；
+去重状态栏双倍 `padding-top`；Android 返回键优先干净收起原生抽屉。同签名，可直接覆盖安装，
+容器、API Key、白名单都不动。）
+
+| 变更 | 说明 | 修在哪 |
+| --- | --- | --- |
+| 侧边栏双模式隔离 | 新增 `data-dsh-native-drawer` / `data-dsh-legacy-drawer` 两套标记，按运行时实际结构切换 | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 不再叠加自制抽屉 | 检测到 rc.5 原生抽屉后，不再隐藏原生侧栏开关，也不叠加 `#dsh-rail-btn` / `fixed+translateX` / 二次点击遮罩 | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 状态栏 `padding-top` 去重 | 避免原生抽屉与旧补丁各加一次导致的顶部双倍留白 | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 返回键行为 | Android 返回键优先干净收起原生抽屉 | `tools/patch.js` & `assets/dsh-mobile.js` |
+
+### ① 修复 `@deepseek-ai/dsh@0.2.2-rc.5` 侧边栏打开异常
+
+rc.5 自带原生侧边栏抽屉，而旧补丁仍按旧结构接管：隐藏原生侧栏开关、再叠加自制的
+`#dsh-rail-btn` / `fixed+translateX` 抽屉与二次点击遮罩，结果原生抽屉与自制层互相打架，
+表现为侧边栏打开异常、顶部出现双倍 `padding-top`、返回键不能收起抽屉。
+
+本次新增 `data-dsh-native-drawer` / `data-dsh-legacy-drawer` 双模式隔离：检测到 rc.5
+原生抽屉后走原生模式，不再隐藏原生侧栏开关、不再叠加自制的 `#dsh-rail-btn` /
+`fixed+translateX` / 二次点击遮罩；同时去重状态栏双倍 `padding-top`，并让 Android
+返回键优先干净收起原生抽屉。`tools/patch.js`（源）与 `app/src/main/assets/dsh-mobile.js`
+（产物）逐字节同步改，避免被构建覆盖。
+
+---
+
 ## v1.0.0
 
 （`versionCode 77 → 78`。仓库正式独立：**App 内更新检查与下载入口全部指向 `fenzirong/TDSH`**，

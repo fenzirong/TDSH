@@ -80,8 +80,8 @@ android {
          *   的 4 席位设置弹窗 Grid；加载界面「设置」「重试」升级为 72dp × 48dp 胶囊按钮。
          * 详见 CHANGELOG 的 v1.0.0。
          */
-        versionCode 78
-        versionName "1.0.0"
+        versionCode 79
+        versionName "1.0.1"
 
         /*
          * 只保留中文与英文两种语言资源。

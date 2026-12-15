@@ -314,6 +314,8 @@
     'body:not([data-dsh-rail-hidden="1"]) #dsh-rail-btn{',
     '  opacity:0;transform:scale(.8);pointer-events:none;',
     '}',
+    /* rc.5 原生抽屉模式：浮动鲸鱼按钮一律不出现（原生 shell.leading 已有打开按钮） */
+    'html[data-dsh-native-drawer="1"] #dsh-rail-btn{display:none!important;}',
     /* 侧边栏隐藏时，DSH 自带的「打开侧边栏」按钮会飘到右上角（重复且碍眼），
        由浮动鲸鱼按钮替代它。用 :not(#dsh-rail-btn) 避免误伤自己。 */
     /*
@@ -324,8 +326,9 @@
      * 这个按钮任何时刻都不需要，就无条件隐藏。
      * 注意用**精确匹配**（=）而不是 *=，否则会把抽屉里的「收起侧边栏」也误杀。
      */
-    'button[aria-label="打开侧边栏"],',
-    'button[aria-label="显示侧边栏"]:not(#dsh-rail-btn){',
+    /* 仅 legacy（无 rc.5 原生 drawer）时隐藏；rc.5 的 [data-sidebar-opener] 是唯一打开入口 */
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] button[aria-label="打开侧边栏"],',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] button[aria-label="显示侧边栏"]:not(#dsh-rail-btn){',
     '  display:none!important;',
     '}',
     /*
@@ -354,16 +357,16 @@
      * 这就是"切换时先蹦出别的页面、完全不平滑"的根因。
      * 现在两个状态共用同一套三列栅格，抽屉只靠 transform 平移。
      */
-    'html[data-dsh-mobile="1"] [data-dsh-frame]{',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] [data-dsh-frame]{',
     '  grid-template-columns:0px 1fr 0px!important;',
     '}',
     /* 显式钉住各列与行：抽屉改成 fixed 之后，自动流也不会把主内容挤进 0 宽的列。
        行也钉在第 1 行 —— DSH 展开态会把 centerCol 排到第 2 行并压成 0 高，
        钉住之后它永远在主行、永远满高。（不覆盖 grid-template-rows，
        保留 DSH 自己的行定义，只靠 grid-row 定位，改动面更小。） */
-    'html[data-dsh-mobile="1"] [data-dsh-frame]>[class*="sidebarCol"]{grid-column:1!important;grid-row:1!important;}',
-    'html[data-dsh-mobile="1"] [data-dsh-frame]>[class*="centerCol"]{grid-column:2!important;grid-row:1!important;}',
-    'html[data-dsh-mobile="1"] [data-dsh-frame]>[class*="rightbarCol"]{grid-column:3!important;grid-row:1!important;}',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] [data-dsh-frame]>[class*="sidebarCol"]{grid-column:1!important;grid-row:1!important;}',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] [data-dsh-frame]>[class*="centerCol"]{grid-column:2!important;grid-row:1!important;}',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] [data-dsh-frame]>[class*="rightbarCol"]{grid-column:3!important;grid-row:1!important;}',
     /*
      * 侧边栏改成**覆盖式抽屉**，用 transform 平移。
      *
@@ -371,7 +374,7 @@
      * 视觉上就是"一个页面被横向压扁、同时露出下面的另一个页面"。
      * transform 是合成层动画，既平滑又完全不触碰布局。
      */
-    'html[data-dsh-mobile="1"] [class*="sidebarCol"]{',
+    'html[data-dsh-mobile="1"][data-dsh-legacy-drawer="1"] [class*="sidebarCol"]{',
     '  position:fixed!important;left:0;top:0;bottom:0;',
     '  width:280px!important;max-width:82vw!important;min-width:0!important;',
     /*
@@ -400,10 +403,10 @@
      * 副作用：从侧边栏进去的设置页、以及里面注入的「API Key / 手机控制」
      * 两个入口全都被挤成一条窄栏。
      */
-    'body:not([data-dsh-rail-hidden="1"]) [class*="sidebarCol"]{',
+    'html[data-dsh-legacy-drawer="1"] body:not([data-dsh-rail-hidden="1"]) [class*="sidebarCol"]{',
     '  transform:none!important;',
     '}',
-    'body[data-dsh-rail-hidden="1"] [class*="sidebarCol"]{',
+    'html[data-dsh-legacy-drawer="1"] body[data-dsh-rail-hidden="1"] [class*="sidebarCol"]{',
     '  transform:translateX(-100%)!important;box-shadow:none;',
     '}',
     /*
@@ -428,7 +431,7 @@
      * 实测会话标题按钮在 [20,11]，鲸鱼占 [8..50]，两者重叠。
      * 侧边栏隐藏时把标题行整体右移，腾出鲸鱼的位置。
      */
-    'body[data-dsh-rail-hidden="1"] [class*="titleRow"]{',
+    'html[data-dsh-legacy-drawer="1"] body[data-dsh-rail-hidden="1"] [class*="titleRow"]{',
     '  padding-left:54px!important;',
     '}',
     /*
@@ -977,10 +980,117 @@
    *
    * （平板走的是上面 patchSidebarExpanded —— 方向正好相反：大屏要常驻。）
    */
+  /*
+   * rc.5 原生抽屉的识别与委托（详见 patchSidebar 里的长注释）。
+   *
+   * 判据用 rc.5 自带的稳定属性，不依赖 CSS Module 哈希类名：
+   *   [data-sidebar-toggle]   侧栏里的开关（始终渲染）
+   *   [data-sidebar-opener]   drawer 模式的窗口栏打开按钮（shell.leading）
+   *   [data-sidebar-mask]     原生遮罩
+   *   frame 上的 data-sidebar-drawer / -collapsed / -instant
+   */
+  function isNativeSidebarEl(side) {
+    try {
+      if (side && side.querySelector && side.querySelector('[data-sidebar-toggle]')) return true;
+      if (document.querySelector('[data-sidebar-toggle],[data-sidebar-opener],[data-sidebar-mask]')) return true;
+      var f = side && side.parentElement;
+      if (f && f.hasAttribute && (f.hasAttribute('data-sidebar-drawer')
+        || f.hasAttribute('data-sidebar-collapsed') || f.hasAttribute('data-sidebar-instant'))) return true;
+    } catch (e) { }
+    return false;
+  }
+
+  function isNativeDrawer() {
+    try {
+      if (root.getAttribute('data-dsh-native-drawer') === '1') return true;
+      if (root.getAttribute('data-dsh-legacy-drawer') === '1') return false;
+      return isNativeSidebarEl(document.querySelector('[class*="sidebarCol"]'));
+    } catch (e) { return false; }
+  }
+
+  function nativeDrawerFrame() {
+    try {
+      var side = document.querySelector('[class*="sidebarCol"]');
+      var f = side && side.parentElement;
+      if (f && f.hasAttribute && (f.hasAttribute('data-sidebar-drawer')
+        || f.hasAttribute('data-sidebar-collapsed') || f.hasAttribute('data-sidebar-instant'))) return f;
+      return document.querySelector('[data-sidebar-drawer],[data-sidebar-collapsed],[data-sidebar-instant]');
+    } catch (e) { return null; }
+  }
+
+  /** rc.5 当前是否处于「drawer 打开」——由 frame 的 data-sidebar-* 属性表达。 */
+  function nativeDrawerOpen() {
+    var f = nativeDrawerFrame();
+    if (!f) return false;
+    return f.hasAttribute('data-sidebar-drawer') && !f.hasAttribute('data-sidebar-collapsed');
+  }
+
+  /**
+   * 让 rc.5 原生抽屉走到目标开合状态。
+   * 只点它自己的按钮，不碰任何状态属性（React 是唯一真相）。
+   */
+  function nativeSetDrawer(hidden) {
+    var f = nativeDrawerFrame();
+    if (!f) return false;
+    if (!f.hasAttribute('data-sidebar-drawer')) return false;   // 非 drawer 模式（宽屏常驻）不处理
+    var open = !f.hasAttribute('data-sidebar-collapsed');
+    if (hidden ? !open : open) return true;                     // 已是目标状态
+    var btn = null;
+    try {
+      btn = hidden
+        ? (document.querySelector('[class*="sidebarCol"] [data-sidebar-toggle]') || document.querySelector('[data-sidebar-toggle]'))
+        : (document.querySelector('[data-sidebar-opener]') || document.querySelector('[data-sidebar-toggle]'));
+    } catch (e) { }
+    if (!btn) return false;
+    var prev = railDelegating;
+    railDelegating = true;
+    try { btn.click(); } finally { railDelegating = prev; }
+    railDiag('native drawer ' + (hidden ? 'close' : 'open') + ' → 已委托 rc.5 原生按钮');
+    return true;
+  }
+
   function patchSidebar() {
     var side = document.querySelector('[class*="sidebarCol"]');
     if (!side || !document.body) return;
     var frame = side.parentElement;
+
+    /*
+     * ★★★ rc.5 原生抽屉（data-sidebar-drawer / drawerMask / data-sidebar-toggle
+     * / data-sidebar-opener）识别。
+     *
+     * rc.5 的 AppFrame 已经自己实现了手机抽屉：
+     *   · frame[data-sidebar-drawer] 时 sidebarCol 是 absolute + z-index 71；
+     *   · 收起态 frame[data-sidebar-collapsed] → sidebarCol visibility:hidden +
+     *     translateX(-100%)；
+     *   · 自带 .drawerMask（点击半屏遮罩 → actions.toggleSidebar()）；
+     *   · 打开按钮是 shell.leading 里的 [data-sidebar-opener]（aria-label
+     *     打开侧边栏），侧栏里还有 [data-sidebar-toggle]。
+     *
+     * 老补丁用「body[data-dsh-rail-hidden] + 自己的 fixed 定位 + 自己再塞一个
+     * #dsh-rail-btn + 隐藏 DSH 的原生按钮」跟它抢同一段 geometry：rc.5 的
+     * React 状态认为收起（visibility:hidden）时我们只改 body 属性，抽屉依然
+     * 不可见/点不到；反之 rc.5 的 mask 与我们的 fixed 抽屉叠在一起。
+     *
+     * 现在：识别到 rc.5 → 不建浮动按钮、不写 body 状态、不接管原生按钮，
+     * 所有开合都通过点击 rc.5 自己的 [data-sidebar-opener]/[data-sidebar-toggle]
+     * 委托给它；legacy DSH 继续走原来的逻辑。CSS 也按
+     * html[data-dsh-legacy-drawer="1"] 隔离，原生模式下一条都不生效。
+     */
+    if (isNativeSidebarEl(side)) {
+      root.setAttribute('data-dsh-native-drawer', '1');
+      root.removeAttribute('data-dsh-legacy-drawer');
+      try {
+        var oldBtn = document.getElementById('dsh-rail-btn');
+        if (oldBtn && oldBtn.parentNode) oldBtn.parentNode.removeChild(oldBtn);
+        if (document.body.hasAttribute('data-dsh-rail-hidden')) {
+          document.body.removeAttribute('data-dsh-rail-hidden');
+        }
+      } catch (e0) { }
+      return;
+    }
+    root.removeAttribute('data-dsh-native-drawer');
+    root.setAttribute('data-dsh-legacy-drawer', '1');
+
     if (frame) frame.setAttribute('data-dsh-frame', '1');   // 供 CSS 定位/加动画
     var collapsed = !!side.querySelector('[class*="collapsed"]');
 
@@ -1234,6 +1344,8 @@
    * @param fromUser 是否用户直接发起（用户发起时优先，不被自动同步压回）
    */
   function requestRail(hidden, fromUser) {
+    /* rc.5 原生抽屉：委托给 DSH 自己的状态机（不写 body 属性、不动 CSS） */
+    if (isNativeDrawer()) return nativeSetDrawer(hidden);
     /*
      * 第七轮起**不再需要任何闩锁**：状态只有 DSH 一个来源，
      * 我们不再"压住"任何东西，也就没有需要防的中间态误判。
@@ -1603,6 +1715,8 @@
    * 事件委托不改 DOM 结构，风险最小 —— 宁可少改，也不要加不可靠的判断逻辑。
    */
   function drawerOpen() {
+    /* rc.5 原生抽屉：状态只看 frame[data-sidebar-drawer] + [data-sidebar-collapsed] */
+    if (isNativeDrawer()) return nativeDrawerOpen();
     var side = document.querySelector('[class*="sidebarCol"]');
     if (!side) return false;
     /*
@@ -1617,6 +1731,8 @@
   }
 
   function patchWindowTapToCloseRail() {
+    /* rc.5 原生 drawer 自带遮罩点击关闭 + useModalLayer，别再挂一套会抢事件的监听器 */
+    if (isNativeDrawer()) return;
     if (W.__dshTapCloseRail) return;
     W.__dshTapCloseRail = true;
 
@@ -1718,6 +1834,8 @@
     function railTapHandler(ev) {
       // 我们自己派发的那一击（requestRail 去点 DSH 按钮产生的）—— 不能再当用户点击处理
       if (railDelegating) return;
+      // 识别到 rc.5 原生抽屉后（含首帧早装监听的竞态），点击全部交还 DSH
+      if (isNativeDrawer()) return;
       /*
        * ★★★ 去重：同一次派发只处理一次。
        *
@@ -1882,6 +2000,7 @@
      */
     function railPointerHandler(ev) {
       if (railDelegating) return;                     // 我们自己派发的那一击
+      if (isNativeDrawer()) return;                   // rc.5 原生抽屉自己处理
       if (W.__dshHoldDrawer) return;
       if (window.innerWidth >= NARROW_PX) return;
       if (Date.now() - railLastTapAt < 450) return;   // 同一次触摸的另一个事件，忽略
@@ -3031,7 +3150,21 @@ function patchDownloads() {
             document.body.style.setProperty('box-sizing', 'border-box', 'important');
           }
           var side = sidebarCol();
-          if (side && side.style.paddingTop !== px) side.style.setProperty('padding-top', px, 'important');
+          if (side) {
+            if (isNativeDrawer()) {
+              /*
+               * rc.5 原生 drawer：sidebarCol 是 frame 里的 absolute 列，而 frame
+               * 已经被 body 的 padding-top 整体推到状态栏下方 —— 再给 sidebarCol
+               * 加一份 padding 等于让抽屉顶部多空一截状态栏。这里保持 0；
+               * 只有 legacy（sidebarCol 是 position:fixed; top:0）才需要自己垫。
+               */
+              if (side.style.getPropertyValue('padding-top') !== '0px') {
+                side.style.setProperty('padding-top', '0px', 'important');
+              }
+            } else if (side.style.paddingTop !== px) {
+              side.style.setProperty('padding-top', px, 'important');
+            }
+          }
           var dlg = settingsEl();
           if (dlg && dlg.style.getPropertyValue('--dsh-status-bar') !== px) {
             dlg.style.setProperty('--dsh-status-bar', px);
@@ -3165,6 +3298,17 @@ function patchDownloads() {
         var close = dlg.querySelector('[data-dsh-close]');
         if (close) { close.click(); return 'true'; }
       }
+      /*
+       * 2.5) rc.5 原生左侧抽屉：必须排在"其它模态浮层"之前。
+       *
+       * rc.5 的侧边栏在 drawer 打开时本身就是 role="dialog" + aria-modal="true"，
+       * 若先走第 3 步的模态分支，就只会派发一个 Escape 给未知处理者，返回键
+       * 有可能被白白吃掉而抽屉还在。这里直接按 frame[data-sidebar-*] 的
+       * 真实状态判断并委托原生开关，保证 Android 返回键一定能收起抽屉。
+       */
+      if (isNativeDrawer() && nativeDrawerOpen()) {
+        if (requestRail(true, true)) return 'true';
+      }
       // 3) 其它模态浮层（图片大图、DSH 自己的对话框）—— 它们普遍认 Escape
       var modal = document.querySelector('[role="dialog"][aria-modal="true"]');
       if (modal) {
@@ -3237,6 +3381,11 @@ function patchDownloads() {
           return r.getAttribute('aria-selected') === 'true';
         };
         var openRail = function () {
+          /* rc.5 原生抽屉：#dsh-rail-btn 不存在，直接委托原生 opener */
+          if (isNativeDrawer()) {
+            if (!nativeDrawerOpen()) requestRail(false, false);
+            return;
+          }
           if (document.body.getAttribute('data-dsh-rail-hidden') === '1') {
             var b = document.getElementById('dsh-rail-btn');
             if (b) b.click();
@@ -3285,7 +3434,7 @@ function patchDownloads() {
           start();
         };
 
-        if (document.body.getAttribute('data-dsh-rail-hidden') !== '1') {
+        if (drawerOpen()) {
           tryStart(0);
         } else {
           openRail();
@@ -3293,7 +3442,7 @@ function patchDownloads() {
         }
         return 'true';
       }      // 5) 左侧抽屉
-      if (document.body.getAttribute('data-dsh-rail-hidden') !== '1') {
+      if (drawerOpen()) {
         if (collapseRail()) return 'true';
       }
     } catch (e) {
