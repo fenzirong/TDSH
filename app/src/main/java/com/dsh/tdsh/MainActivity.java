@@ -825,14 +825,35 @@ public class MainActivity extends Activity {
             }
         });
 
+        final float barDensity = getResources().getDisplayMetrics().density;
+        final int pillPadH = Math.round(18f * barDensity);
+        final int pillPadV = Math.round(10f * barDensity);
+        final int pillMinH = Math.round(48f * barDensity);
+        final int pillMinW = Math.round(72f * barDensity);
+        final int pillGap = Math.round(8f * barDensity);
+        final float pillRadius = 22f * barDensity;
+        final int pillStroke = Math.max(1, Math.round(barDensity));
+        bar.setPadding(0, Math.round(6f * barDensity), Math.round(10f * barDensity), Math.round(6f * barDensity));
+
         settingsButton = new TextView(this);
         settingsButton.setText("设置");
-        settingsButton.setTextSize(13f);
-        settingsButton.setTextColor(Color.parseColor("#8AB4F8"));
-        settingsButton.setPadding(24, 26, 44, 26);
+        settingsButton.setTextSize(15f);
+        settingsButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        settingsButton.setGravity(android.view.Gravity.CENTER);
+        settingsButton.setMinHeight(pillMinH);
+        settingsButton.setMinWidth(pillMinW);
+        settingsButton.setTextColor(shouldUseLight() ? Color.parseColor("#1A56DB") : Color.parseColor("#8AB4F8"));
+        settingsButton.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
+        android.graphics.drawable.GradientDrawable settingsBg = new android.graphics.drawable.GradientDrawable();
+        settingsBg.setCornerRadius(pillRadius);
+        settingsBg.setColor(shouldUseLight() ? 0x1F1A56DB : 0x298AB4F8);
+        settingsBg.setStroke(pillStroke, shouldUseLight() ? 0x551A56DB : 0x668AB4F8);
+        settingsButton.setBackground(settingsBg);
         settingsButton.setOnClickListener(v -> showSettingsDialog());
-        bar.addView(settingsButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        settingsLp.setMargins(pillGap, 0, 0, 0);
+        bar.addView(settingsButton, settingsLp);
 
         /*
          * 「重试」：只在初始化失败时出现。
@@ -843,9 +864,18 @@ public class MainActivity extends Activity {
          */
         retryButton = new TextView(this);
         retryButton.setText("重试");
-        retryButton.setTextSize(13f);
-        retryButton.setTextColor(Color.parseColor("#FFB86B"));
-        retryButton.setPadding(24, 26, 24, 26);
+        retryButton.setTextSize(15f);
+        retryButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        retryButton.setGravity(android.view.Gravity.CENTER);
+        retryButton.setMinHeight(pillMinH);
+        retryButton.setMinWidth(pillMinW);
+        retryButton.setTextColor(shouldUseLight() ? Color.parseColor("#C25E00") : Color.parseColor("#FFB86B"));
+        retryButton.setPadding(pillPadH, pillPadV, pillPadH, pillPadV);
+        android.graphics.drawable.GradientDrawable retryBg = new android.graphics.drawable.GradientDrawable();
+        retryBg.setCornerRadius(pillRadius);
+        retryBg.setColor(shouldUseLight() ? 0x1FC25E00 : 0x29FFB86B);
+        retryBg.setStroke(pillStroke, shouldUseLight() ? 0x55C25E00 : 0x66FFB86B);
+        retryButton.setBackground(retryBg);
         retryButton.setVisibility(View.GONE);
         retryButton.setOnClickListener(v -> {
             // 用户是"出问题了才点重试"的，必须完整自检一次，不能拿上次的标记跳过
@@ -862,8 +892,10 @@ public class MainActivity extends Activity {
                     .show();
             return true;
         });
-        bar.addView(retryButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams retryLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        retryLp.setMargins(pillGap, 0, 0, 0);
+        bar.addView(retryButton, retryLp);
 
         root.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

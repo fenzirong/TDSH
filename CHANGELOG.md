@@ -6,7 +6,48 @@
 
 ---
 
-## v0.4.25-fz1
+## v1.0.0
+
+（`versionCode 77 → 78`。仓库正式独立：**App 内更新检查与下载入口全部指向 `fenzirong/TDSH`**，
+与上游 `Tongyu3` 更新源脱钩；应用显示名统一为 `TDSH`。同签名，可直接覆盖安装，
+容器、API Key、白名单都不动。）
+
+| 变更 | 说明 | 修在哪 |
+| --- | --- | --- |
+| 仓库更名 | `Tdsh-DSH-Mobile-Android-NO-ROOT` → `TDSH`，App 内更新源同步切换 | `AppUpdate.java` / `UpgradeActivity.java` |
+| 显示名统一 | 桌面图标与最近任务里的名字统一为 `TDSH` | `res/values/strings.xml` |
+| 适配 rc.5 设置弹窗 | 4 席位 Grid，摆脱 `:has(>nav)` 依赖 | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 加载界面按钮加大 | 「设置」「重试」升级为 72dp × 48dp 胶囊 | `TdshSplashView` / `MainActivity` |
+
+### ① 仓库更名为 `fenzirong/TDSH`，更新源脱钩
+
+App 内的版本检查走 GitHub Releases API（`/repos/<owner>/<repo>/releases/latest`），
+`OWNER` / `REPO` 两个常量从上游 `Tongyu3/DSH-Mobile-Android-NO-ROOT` 改为
+`fenzirong/TDSH`；`UpgradeActivity` 的「打开下载页」按钮同样指向
+`https://github.com/fenzirong/TDSH/releases`。
+
+这意味着**上游发版不再推动本 App 的更新提示**，反之亦然：本仓库的 Release
+就是唯一更新源。桌面显示名（`app_name`）一并统一为 `TDSH`。
+
+### ② 适配 `@deepseek-ai/dsh@0.2.2-rc.5` 的 4 席位设置弹窗 Grid
+
+上游把设置弹窗改成了 4 席位的 Grid 布局。旧补丁靠 `:has(>nav)` 选祖先节点，
+rc.5 的结构一变就选不中，表现是：
+
+- **列表态**：弹窗没有标题栏、也没有关闭按钮 —— 点进去出不来；
+- **详情页**：内容被横向挤扁，文字压成一条。
+
+新补丁不再依赖 `:has(>nav)`，按实际层级定位；`tools/patch.js`（源）与
+`app/src/main/assets/dsh-mobile.js`（产物）**逐字节同步**改，避免又一次
+「改了源、忘了产物」被构建覆盖。
+
+### ③ 加载界面「设置」与「重试」升级为胶囊按钮
+
+开屏/加载界面那两个按钮原来点按区域偏小，单手操作容易点空。本次改为
+`72dp × 48dp` 的圆角胶囊（15sp 加粗，深浅主题各自适配前景/背景色），
+命中区域变大但视觉仍是胶囊形，不改变布局骨架。
+
+---
 
 （`versionCode 76 → 77`。**修的全是「装上了却用不了」** —— 进得去、但界面空白 / 插件不加载 /
 点不到「设置」。没有新功能，没有新依赖，不动安装命令；同签名，可直接覆盖安装，

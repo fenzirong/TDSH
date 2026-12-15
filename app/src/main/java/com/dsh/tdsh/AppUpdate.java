@@ -37,8 +37,8 @@ public final class AppUpdate {
     private static final String TAG = "DSH_APPUPDATE";
 
     /** 仓库（与 GitHub发布步骤.md 里的一致）。 */
-    private static final String OWNER = "Tongyu3";
-    private static final String REPO = "DSH-Mobile-Android-NO-ROOT";
+    private static final String OWNER = "fenzirong";
+    private static final String REPO = "TDSH";
     private static final String API = "https://api.github.com/repos/" + OWNER + "/" + REPO;
 
     private static final String KEY_CACHE_VER = "app_update_ver";

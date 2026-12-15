@@ -165,7 +165,7 @@ public class UpgradeActivity extends Activity {
         }));
 
         card.addView(Ui.button(this, "打开下载页（Releases）", false, v ->
-                openUrl("https://github.com/Tongyu3/DSH-Mobile-Android-NO-ROOT/releases")));
+                openUrl("https://github.com/fenzirong/TDSH/releases")));
         return card;
     }
 

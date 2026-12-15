@@ -64,6 +64,39 @@
   try { W.__dshLastMutAt = Date.now(); } catch (e) { }
   var wasOpen = false;          // 设置弹窗上一次是否处于打开状态
 
+  /*
+   * 设置弹窗的两个选择器前缀（2026-12-15，rc.5 的「4 座栅格」）。
+   *
+   * 为什么要有两套：
+   *   ① `[data-dsh-settings="1"]` —— 我们自己 tagSettingsDialog() 打的标记，
+   *      不依赖任何 DSH 内部类名/结构。**这是主选择器**。
+   *   ② `[role="dialog"][data-shortcut-modal="settings"]` —— DSH 自己给的属性，
+   *      JS 还没跑到（首帧 / apply() 那 150ms 去抖窗口）时先靠它顶上。
+   *
+   * ⚠️ 两条都必须是**普通属性选择器**，绝不能混进 `:has()`：
+   * CSS 的规矩是"选择器列表里只要有一条不合法，整条规则作废"——
+   * 混进去就等于在 Chrome < 105 的 WebView 上把这整套样式全丢掉。
+   */
+  var SD = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"],'
+         + 'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"]';
+  /* 列表态：同样写成"不是详情态就算列表态"，理由见下面那段注释 */
+  var SD_LIST = 'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [data-dsh-settings="1"],'
+              + 'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [role="dialog"][data-shortcut-modal="settings"]';
+  var SD_DETAIL = 'html[data-dsh-mobile="1"][data-dsh-view="detail"] [data-dsh-settings="1"],'
+                + 'html[data-dsh-mobile="1"][data-dsh-view="detail"] [role="dialog"][data-shortcut-modal="settings"]';
+  /*
+   * rc.5 的 4 座栅格 / 老的两栏布局，各要一套规则：
+   *   · GRID   —— `nav > div` 就是 navList，必须竖向排列；
+   *   · LEGACY —— `nav > div:first-child` 是「标题行」，要横向（和改动前一致）。
+   *
+   * 用 :not([data-dsh-settings-grid="1"]) 而不是单独一条属性，
+   * 是为了让 legacy 规则**只在 JS 明确判成两栏布局之后**才生效，
+   * 免得 rc.5 首帧（标记还没打上）把 navList 横着闪一下。
+   */
+  var SD_GRID = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"][data-dsh-settings-grid="1"],'
+              + 'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"][data-dsh-settings-grid="1"]';
+  var SD_LEGACY = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"]:not([data-dsh-settings-grid="1"])';
+
   var CSS = [
     /*
      * ══════════ 点击手感（2026-10-21 用户报"点按钮动画卡顿"）══════════
@@ -84,9 +117,9 @@
     'html,body,a,button,[role="button"],[role="treeitem"],input,textarea,'
         + '[contenteditable="true"]{touch-action:manipulation!important;}',
     /*
-     * ⚠️ 必须用 :has(> nav) 把"设置弹窗"和其它弹窗区分开。
+     * ⚠️ 设置弹窗必须**精确定位**，不能是裸的 [role="dialog"]。
      *
-     * 之前的写法是裸的 [role="dialog"]，结果把**所有**浮层都改成了
+     * 早期写法是裸的 [role="dialog"]，结果把**所有**浮层都改成了
      * display:flex + flex-direction:row —— 典型受害者是「本轮用量」那个
      * token 统计小浮层（它也是 role=dialog，但没有 nav）：
      * 于是它的「标题 / 分隔线 / 明细」被排成横向三列，
@@ -94,64 +127,129 @@
      * 中文被挤成竖条贴在右边 —— 就是用户说的"字体会挤在右边"。
      * 实测修前 标题[4,3,116,412] 分隔线[120,3,116,410] 明细[235,3,97,420]，
      * 修后 恢复成纵向堆叠、宽 275。
+     *
+     * 现在改用 `[data-dsh-settings="1"]`（JS 打的标记）+ `[data-shortcut-modal="settings"]`
+     * （DSH 自带属性）双保险 —— 只认这两个，别的弹窗一个都不碰。
      */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav){',
+    /*
+     * 容器：整屏 + **纵向**排列。
+     *
+     * ⚠️ rc.5 的 SettingsRoot 是 4 座 CSS Grid（navTitle / nav / header / options）。
+     * 以前这里写死 `flex-direction:row`，是因为老版本只有 nav + div 两栏；
+     * 套到 4 座上就是"四个座位横向排一行、每个只剩 90px 宽"，
+     * 于是分类按钮被压成竖条 —— 用户反馈的"设置界面全乱了"就是这个。
+     */
+    SD + '{',
+    '  position:fixed!important;',
+    '  top:0!important;left:0!important;right:0!important;bottom:0!important;',
+    '  inset:0!important;',
     '  width:100vw!important;max-width:100vw!important;',
-    '  height:100dvh!important;max-height:100dvh!important;',
-    '  border-radius:0!important;margin:0!important;',
-    '  display:flex!important;flex-direction:row!important;',
+    /* 老 WebView 不认 dvh 会把整条声明丢掉 → 先给 vh 兜底 */
+    '  height:100vh!important;height:100dvh!important;',
+    '  max-height:100vh!important;max-height:100dvh!important;',
+    '  margin:0!important;border-radius:0!important;',
+    '  display:flex!important;flex-direction:column!important;',
+    '  overflow:hidden!important;box-sizing:border-box!important;',
+    /*
+     * 让开状态栏：弹窗是 fixed+inset:0，body 上的 padding-top 管不到它，
+     * 不给这行的话「设置」标题会被顶到状态栏底下（用户截图里被时钟压住）。
+     * --dsh-status-bar 由 padForStatusBar() 在运行时按真实状态栏高度写入；
+     * 没写进来时退回 env(safe-area-inset-top)，再不行就是 0。
+     */
+    '  padding-top:var(--dsh-status-bar,env(safe-area-inset-top,0px))!important;',
     '}',
-    /* 左栏：列表态占满整宽 */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>nav{',
-    '  width:100%!important;flex:1 1 auto!important;min-width:0!important;',
-    '}',
-    /* 右栏：详情态占满整宽 */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>div{',
-    '  width:100%!important;flex:1 1 auto!important;min-width:0!important;',
+    /* 4 个座位统一盒模型：content-box 下 padding 会把宽度撑出屏幕，右侧被切掉 */
+    SD + '>*{',
+    '  box-sizing:border-box!important;min-width:0!important;max-width:100%!important;',
     '}',
     /*
-     * 列表态：藏右栏。
+     * 列表态：藏「详情座」。
      *
      * ⚠️ 这里必须写成 **"不是详情态就藏"**，而不是 "是列表态才藏"。
      *
      * 原因：弹窗刚渲染出来的那一瞬间，JS 还没来得及打上 data-dsh-view
      * （apply() 走的是 150ms 去抖）。如果条件是 `[data-dsh-view="list"]`，
-     * 那一刻两个条件都不成立 → **左右两栏同时可见**，
+     * 那一刻两个条件都不成立 → **四座同时可见**，
      * 用户就会看到"打开设置时先闪一下「通用设置」详情页"。
      * 逐帧实测：t=675ms 弹窗出现、view=null、右栏可见；
      * 直到 t=831ms JS 补上 view=list 才藏起来 —— 中间闪了 156ms。
      *
      * 反过来写之后，弹窗一出现（此时 <html data-dsh-mobile="1"> 早就有了）
-     * 右栏就已经是隐藏的，闪不出来。
+     * 详情座就已经是隐藏的，闪不出来。
      */
-    'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [role="dialog"]:has(>nav)>div{display:none!important;}',
-    /* 详情态：藏左栏 */
-    'html[data-dsh-mobile="1"][data-dsh-view="detail"] [role="dialog"]:has(>nav)>nav{display:none!important;}',
-    /* 分类按钮拉满宽度，好点；但要排除我们自己注入的返回按钮，
-       否则它会被这条规则撑到屏幕外 */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>nav button:not([data-dsh-close]){width:100%!important;}',
-    'html[data-dsh-mobile="1"] [data-dsh-close]{width:auto!important;flex:0 0 auto!important;}',
+    /* 列表态：顶部标题行（左边「设置」，右边我们注入的关闭按钮） */
+    SD_LIST + ' [data-dsh-seat="navTitle"]{',
+    '  display:flex!important;align-items:center!important;',
+    '  justify-content:space-between!important;width:100%!important;',
+    '  flex:0 0 auto!important;padding:14px 16px!important;',
+    '}',
+    /* 列表态：分类列表整块占满剩余高度，自己纵向滚动 */
+    SD_LIST + ' [data-dsh-seat="nav"]{',
+    '  display:flex!important;flex-direction:column!important;flex:1 1 auto!important;',
+    '  width:100%!important;max-width:100%!important;',
+    '  overflow-y:auto!important;padding:8px 12px 24px!important;',
+    '}',
     /*
-     * 内容区内部：让它真正吃到整屏宽度。
+     * ⚠️ navList **必须是竖向一列**（只针对 rc.5 的 4 座栅格）。
+     *
+     * 老规则写的是 `nav > div:first-child { display:flex; ... }`（隐含 row），
+     * 本意只是给"标题行"排版，结果在 rc.5 上把「通用设置 / 外观 / 模型 …」
+     * 这些分类全排成了**一条横向长条**、只能左右滑 ——
+     * 这正是用户说的"设置里的分类横着跑出去了"。
+     *
+     * 老的两栏布局里 `nav > div:first-child` 确实是标题行，所以给 legacy
+     * 单独留一条（见 SD_LEGACY）—— 两边各管各的，不再互相踩。
+     */
+    SD_GRID + ' [data-dsh-seat="nav"]>div{',
+    '  display:flex!important;flex-direction:column!important;',
+    '  width:100%!important;gap:4px!important;',
+    '}',
+    /* legacy：nav 的第一行是「设置 + 返回」标题行，保持横向两端对齐 */
+    SD_LEGACY + ' [data-dsh-seat="nav"]>div:first-child{',
+    '  display:flex!important;align-items:center!important;',
+    '  justify-content:space-between!important;width:100%!important;',
+    '}',
+    /* 列表态：只藏「标题栏」和「内容座」这两个座位 —— 绝不藏所有 > div */
+    SD_LIST + ' [data-dsh-seat="header"],',
+    SD_LIST + ' [data-dsh-seat="options"]{display:none!important;}',
+    /* 详情态：藏左栏两座 */
+    SD_DETAIL + ' [data-dsh-seat="navTitle"],',
+    SD_DETAIL + ' [data-dsh-seat="nav"]{display:none!important;}',
+    /* 详情态：显示头部（「‹ 设置」返回按钮 + 原生 ✕ 关闭按钮） */
+    SD_DETAIL + ' [data-dsh-seat="header"]{',
+    '  display:flex!important;align-items:center!important;gap:8px!important;',
+    '  width:100%!important;flex:0 0 auto!important;padding:12px 16px!important;',
+    '}',
+    SD_DETAIL + ' [data-dsh-seat="header"]>*{flex:0 0 auto!important;}',
+    /* 详情态：显示内容座，整屏宽度 + 自己纵向滚动 */
+    SD_DETAIL + ' [data-dsh-seat="options"]{',
+    '  display:block!important;flex:1 1 auto!important;',
+    '  width:100%!important;max-width:100%!important;min-width:0!important;',
+    '  overflow-y:auto!important;padding:12px 16px 32px!important;',
+    '}',
+    /* 分类按钮拉满宽度，好点；但要排除我们自己注入的返回/关闭按钮，
+       否则它会被这条规则撑到屏幕外 */
+    SD + ' [data-dsh-seat="nav"] button:not([data-dsh-close]):not([data-dsh-back]){',
+    '  width:100%!important;justify-content:flex-start!important;',
+    '}',
+    SD + ' [data-dsh-close]{width:auto!important;flex:0 0 auto!important;}',
+    /*
+     * 内容座内部：让它真正吃到整屏宽度。
      *
      * 关键坑：这些容器是 content-box，若只给 width:100% 而不改盒模型，
      * padding 会被加在宽度之外（实测 360 + 24×2 = 408px），右侧直接被切掉。
      * 所以必须同时改 box-sizing，并把 max-width 收到 100%（而不是 none）。
      */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>div,',
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>div *{',
+    SD + ' [data-dsh-seat="options"],',
+    SD + ' [data-dsh-seat="options"] *{',
     '  box-sizing:border-box!important;',
     '  max-width:100%!important;',
     '}',
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>div>div{width:100%!important;}',
-    /* 分类列表的标题行：让"设置"和返回按钮分居两侧 */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>nav>div:first-child{',
-    '  display:flex!important;align-items:center!important;',
-    '  justify-content:space-between!important;width:100%!important;',
-    '}',
-    /* 标题与按钮都不许被压缩，否则「设置」会被挤成一字一行 */
-    'html[data-dsh-mobile="1"] [role="dialog"]:has(>nav)>nav>div:first-child>*{',
-    '  flex:0 0 auto!important;white-space:nowrap!important;',
+    SD_DETAIL + ' [data-dsh-seat="options"]>div{width:100%!important;}',
+    /* 标题行里的文字与按钮都不许被压缩，否则「设置」会被挤成一字一行 */
+    SD + ' [data-dsh-seat="navTitle"]>*,',
+    SD + ' [data-dsh-seat="header"]>*{',
+    '  white-space:nowrap!important;',
     '}',
     /* 返回按钮 */
     'html[data-dsh-mobile="1"] [data-dsh-back],',
@@ -430,9 +528,17 @@
     if (s.textContent !== CSS) s.textContent = CSS;   // 便于迭代时更新样式
   }
 
+  /*
+   * 认"设置弹窗"。
+   *
+   * 优先看 DSH 自己给的 `data-shortcut-modal="settings"`（rc.5 起有），
+   * 没有就退回结构判断（老版本：dialog 里直接套着 nav）。
+   */
   function isSettingsDialog(el) {
-    return el && el.getAttribute && el.getAttribute('role') === 'dialog'
-        && el.querySelector(':scope > nav') !== null;
+    if (!el || !el.getAttribute) return false;
+    if (el.getAttribute('role') !== 'dialog') return false;
+    if (el.getAttribute('data-shortcut-modal') === 'settings') return true;
+    return el.querySelector(':scope > nav') !== null;
   }
 
   function settingsDialog() {
@@ -441,11 +547,108 @@
     return null;
   }
 
+  /* 只在值真的不同时才写，避免每轮 apply 都触发一遍 MutationObserver 记录 */
+  function setAttrIf(el, name, value) {
+    if (!el || !el.setAttribute) return;
+    try { if (el.getAttribute(name) === value) return; } catch (e) { }
+    try { el.setAttribute(name, value); } catch (e) { }
+  }
+
+  /**
+   * 给设置弹窗和它的 4 个「座位」打标记（rc.5 的核心修补）。
+   *
+   * <p>【为什么必须由 JS 打标记，不能只靠 CSS】
+   * 老版本的设置弹窗是 `nav + div` 两栏，CSS 用 `[role="dialog"]>nav` 就能认出来；
+   * rc.5 的 SettingsRoot 变成了 **4 座 CSS Grid**：
+   *
+   * <pre>
+   *   div[role=dialog][data-shortcut-modal=settings]
+   *     ├─ div.navTitle   ← 「设置」标题 + 关闭按钮
+   *     ├─ nav            ← 里面是 div.navList（分类按钮列表）
+   *     ├─ div.header     ← 详情页头部（含原生 ✕）
+   *     └─ div.options    ← 真正的设置内容
+   * </pre>
+   *
+   * 于是 "nav 的第一个子元素" 从标题行变成了 navList —— 之前注入的
+   * 关闭按钮就落进了分类列表里（变成列表里多出来的一行）。
+   * 这里把 4 个座位逐个标成 data-dsh-seat="..."，CSS 和注入函数都只认座位，
+   * 不再数"第几个子元素"。
+   *
+   * <p>【为什么还要 data-dsh-settings="1"】
+   * CSS 里如果只写 `:has(>nav)`，Chrome &lt; 105 的 WebView 直接不支持
+   * 这个伪类，整条规则作废 —— 老机型上等于完全没修。属性标记没有这个限制。
+   *
+   * <p>幂等：属性值没变就不写，反复调用无副作用。
+   */
+  function tagSettingsDialog(dlg) {
+    try {
+      if (!dlg || !dlg.children) return;
+      setAttrIf(dlg, 'data-dsh-settings', '1');
+
+      var kids = dlg.children;
+      var nav = null;
+      var divs = [];
+      for (var i = 0; i < kids.length; i++) {
+        var tag = String(kids[i].tagName || '').toLowerCase();
+        if (tag === 'nav') { if (!nav) nav = kids[i]; continue; }
+        if (tag === 'div') divs.push(kids[i]);
+      }
+      if (!nav) return;                       // 不是设置弹窗的结构，不碰
+
+      if (divs.length >= 3) {
+        /*
+         * rc.5：4 座栅格。
+         * 先按类名子串认（navTitle / header / options），
+         * 认不出来的再用位置兜底（divs[0]=navTitle, divs[1]=header, divs[2]=options）。
+         */
+        var seats = [null, null, null];       // 0=navTitle 1=header 2=options
+        var keys = ['navTitle', 'header', 'options'];
+        var j, k, cls;
+        for (j = 0; j < divs.length; j++) {
+          cls = ' ' + String(divs[j].className || '') + ' ';
+          for (k = 0; k < 3; k++) {
+            if (!seats[k] && cls.indexOf(keys[k]) >= 0) { seats[k] = divs[j]; break; }
+          }
+        }
+        /* 位置兜底：只认还没被占用的元素，免得同一个 div 被打上两个座位 */
+        for (k = 0; k < 3; k++) {
+          if (seats[k]) continue;
+          for (j = 0; j < divs.length; j++) {
+            if (seats[0] === divs[j] || seats[1] === divs[j] || seats[2] === divs[j]) continue;
+            seats[k] = divs[j];
+            break;
+          }
+        }
+        setAttrIf(seats[0], 'data-dsh-seat', 'navTitle');
+        setAttrIf(nav, 'data-dsh-seat', 'nav');
+        setAttrIf(seats[1], 'data-dsh-seat', 'header');
+        setAttrIf(seats[2], 'data-dsh-seat', 'options');
+        setAttrIf(dlg, 'data-dsh-settings-grid', '1');
+      } else {
+        /* 老版本：nav + 1 个 div（内容区） */
+        setAttrIf(nav, 'data-dsh-seat', 'nav');
+        setAttrIf(divs[0], 'data-dsh-seat', 'options');
+        setAttrIf(dlg, 'data-dsh-settings-grid', '0');
+      }
+    } catch (e) { /* 结构再怪也不许把 apply() 弄崩 */ }
+  }
+
+  /* 是否是 rc.5 的 4 座栅格（决定注入点） */
+  function isGridSettings(dlg) {
+    try { return dlg.getAttribute('data-dsh-settings-grid') === '1'; } catch (e) { return false; }
+  }
+
   function injectBackButton(dlg) {
-    var content = dlg.querySelector(':scope > div');
+    var content = dlg.querySelector('[data-dsh-seat="options"]') || dlg.querySelector(':scope > div');
     if (!content) return;
-    if (content.querySelector('[data-dsh-back]')) return;
-    var header = content.firstElementChild;
+    if (dlg.querySelector('[data-dsh-back]')) return;
+    /*
+     * rc.5 的 4 座栅格里，「‹ 设置」要进 **header 座**；
+     * 老版本的 `:scope > div` 的第一个子元素本身就是标题行，行为不变。
+     * ⚠️ 这里绝不能再用 `dlg.querySelector(':scope > div')` 当 rc.5 的落点：
+     * 那个 div 现在是 navTitle，返回按钮会跑到「设置」标题旁边。
+     */
+    var header = isGridSettings(dlg) ? dlg.querySelector('[data-dsh-seat="header"]') : content.firstElementChild;
     if (!header) return;
     var btn = document.createElement('button');
     btn.setAttribute('data-dsh-back', '1');
@@ -455,22 +658,60 @@
       ev.preventDefault();
       ev.stopPropagation();
       root.setAttribute('data-dsh-view', 'list');
+      scheduleApply();
     }, true);
     header.insertBefore(btn, header.firstChild);
   }
 
   /**
-   * 在分类列表的标题行放一个「返回」按钮，用于**关闭整个设置弹窗**回到主界面。
+   * 替用户点一下**原生**的关闭按钮（✕）。找不到就退回 Escape。
    *
-   * 为什么必须补这个：原弹窗的关闭按钮（✕）位于右侧内容区的头部，
-   * 而列表态下右侧内容被我隐藏了 —— 于是点开设置后没有任何出口。
-   * 这里复用它：找到那个关闭按钮并替用户点一下。
+   * <p>⚠️ 必须排除我们自己注入的 `[data-dsh-back]` / `[data-dsh-close]`：
+   * 它们也长在 header 座里，`header button` 第一个命中的很可能就是返回按钮 ——
+   * 那样点"关闭"只会退回列表，永远关不掉弹窗。
+   */
+  function clickNativeClose(dlg) {
+    var trySels = [
+      '[data-dsh-seat="header"] button[aria-label="关闭"]',
+      'button[aria-label="关闭"]',
+      '[data-dsh-seat="header"] button:not([data-dsh-back]):not([data-dsh-close])'
+    ];
+    for (var i = 0; i < trySels.length; i++) {
+      var b = dlg.querySelector(trySels[i]);
+      if (b) { b.click(); return; }
+    }
+    // 再兜一层：原关闭按钮的文字藏在 label 里，textContent 仍含「关闭」
+    var all = dlg.querySelectorAll('button:not([data-dsh-back]):not([data-dsh-close])');
+    for (var j = 0; j < all.length; j++) {
+      if ((all[j].textContent || '').indexOf('关闭') >= 0) { all[j].click(); return; }
+    }
+    // 兜底：多数弹窗支持 Esc 关闭
+    document.dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+  }
+
+  /**
+   * 在列表态的标题行放一个「返回」按钮，用于**关闭整个设置弹窗**回到主界面。
+   *
+   * 为什么必须补这个：原弹窗的关闭按钮（✕）位于详情页头部（header 座），
+   * 而列表态下那个座位被我隐藏了 —— 于是点开设置后没有任何出口。
+   * 这里复用它：找到原生关闭按钮并替用户点一下。
    */
   function injectCloseButton(dlg) {
-    var nav = dlg.querySelector(':scope > nav');
-    if (!nav || nav.querySelector('[data-dsh-close]')) return;
-    var titleRow = nav.firstElementChild;
-    if (!titleRow) return;
+    if (dlg.querySelector('[data-dsh-close]')) return;
+    /*
+     * rc.5 的落点是 **navTitle 座**（「设置」标题那一行）。
+     * ⚠️ 绝不能再用 `nav.firstElementChild`：rc.5 里那是 div.navList，
+     * 按钮会被追加进分类列表，变成列表末尾多出的一行「返回」。
+     */
+    var host;
+    if (isGridSettings(dlg)) {
+      host = dlg.querySelector('[data-dsh-seat="navTitle"]');
+    } else {
+      var nav = dlg.querySelector('[data-dsh-seat="nav"]') || dlg.querySelector(':scope > nav');
+      host = nav ? nav.firstElementChild : null;
+    }
+    if (!host) return;
 
     var btn = document.createElement('button');
     btn.setAttribute('data-dsh-close', '1');
@@ -479,16 +720,9 @@
     btn.addEventListener('click', function (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      var all = dlg.querySelectorAll('button');
-      for (var i = 0; i < all.length; i++) {
-        // 原关闭按钮的文字藏在隐藏 label 里，textContent 仍包含「关闭」
-        if ((all[i].textContent || '').indexOf('关闭') >= 0) { all[i].click(); return; }
-      }
-      // 兜底：多数弹窗支持 Esc 关闭
-      document.dispatchEvent(new KeyboardEvent('keydown',
-        { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+      clickNativeClose(dlg);
     }, true);
-    titleRow.appendChild(btn);
+    host.appendChild(btn);
   }
 
   /**
@@ -499,10 +733,39 @@
    * 存在的意义：这样 App 顶部那条状态栏就能**完全隐藏**，不再常年遮挡视野，
    * 同时又不会让人找不到设置入口。
    */
+  /**
+   * 在 nav 的直接子元素里挑"最像分类列表"的那个 —— 也就是**按钮最多**的那个。
+   *
+   * <p>为什么不用"第一个/最后一个"：rc.5 的 nav 里只有 navList，
+   * 但老的两栏布局里 nav 的第一个子元素是标题行（只有返回按钮），
+   * 分类列表在它后面。按按钮数量挑，两种结构都对。
+   *
+   * <p>一个按钮都找不到时退回第一个子元素（再不行就是 nav 本身）。
+   */
+  function richestListChild(nav) {
+    var kids = nav.children;
+    var best = null;
+    var bestCount = 0;
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i].querySelector ? kids[i].querySelectorAll('button').length : 0;
+      if (n > bestCount) { bestCount = n; best = kids[i]; }
+    }
+    return best || nav.firstElementChild || nav;
+  }
+
   function injectAppSettingsEntry(dlg) {
-    var nav = dlg.querySelector(':scope > nav');
+    var nav = dlg.querySelector('[data-dsh-seat="nav"]') || dlg.querySelector(':scope > nav');
     if (!nav) return;
-    var navList = nav.lastElementChild;           // 分类按钮容器
+    /*
+     * 分类按钮容器（navList）——
+     *
+     * rc.5 的结构是 `nav > div.navList`；老的两栏布局是 `nav > div`（列表本体），
+     * 而 nav 的第一个子元素是「设置 + 返回」标题行。
+     * 所以不能一上来就 `nav.firstElementChild`（会把入口塞进标题行），
+     * 也不能照旧用 `nav.lastElementChild`（DSH 一旦在 nav 末尾加页脚就全错）。
+     * 现在的顺序：类名 → 按钮最多的那个子元素 → 第一个子元素 → nav 本身。
+     */
+    var navList = nav.querySelector('[class*="navList"]') || richestListChild(nav);
     if (!navList || navList.querySelector('[data-dsh-appsettings]')) return;
 
     /*
@@ -2731,6 +2994,20 @@ function patchDownloads() {
         } catch (e) { sideEl = null; }
         return sideEl;
       }
+      /*
+       * 设置弹窗也是 fixed 全屏，body 上的 padding-top 管不到它 ——
+       * 这里把同一份高度写进 CSS 变量 --dsh-status-bar，
+       * 由 `SD{ padding-top:var(--dsh-status-bar,…) }` 吃下去，
+       * 否则「设置」标题会被顶到状态栏底下（被时钟压住）。
+       */
+      var dlgEl = null;
+      function settingsEl() {
+        try {
+          if (dlgEl && document.contains(dlgEl)) return dlgEl;
+          dlgEl = document.querySelector('[data-dsh-settings="1"]');
+        } catch (e) { dlgEl = null; }
+        return dlgEl;
+      }
       function apply() {
         try {
           /* 后台/息屏时不写 DOM（同 pinRailBelowStatusBar 里的说明）。 */
@@ -2755,6 +3032,10 @@ function patchDownloads() {
           }
           var side = sidebarCol();
           if (side && side.style.paddingTop !== px) side.style.setProperty('padding-top', px, 'important');
+          var dlg = settingsEl();
+          if (dlg && dlg.style.getPropertyValue('--dsh-status-bar') !== px) {
+            dlg.style.setProperty('--dsh-status-bar', px);
+          }
         } catch (e) { }
       }
       apply();
@@ -2786,7 +3067,14 @@ function patchDownloads() {
      * 所以无条件执行（幂等：已经注入过就直接返回）。
      */
     var dlgAny = settingsDialog();
-    if (dlgAny) injectAppSettingsEntry(dlgAny);
+    if (dlgAny) {
+      /*
+       * ⚠️ 顺序：先打座位标记，再注入按钮。
+       * rc.5 的注入落点全部按 data-dsh-seat 找，没标记等于找不到落点。
+       */
+      tagSettingsDialog(dlgAny);
+      injectAppSettingsEntry(dlgAny);
+    }
 
     /*
      * 下面这些都是手机窄屏专属的布局修补，平板不能套用：
@@ -2826,6 +3114,8 @@ function patchDownloads() {
     // 兜底：万一状态丢了，也保证是列表态
     if (!root.getAttribute('data-dsh-view')) root.setAttribute('data-dsh-view', 'list');
     wasOpen = true;
+    // 打座位标记要在注入按钮之前（rc.5 的注入点全按 data-dsh-seat 找）
+    tagSettingsDialog(dlg);
     injectBackButton(dlg);
     injectCloseButton(dlg);
     // 本机入口不在这里注入 —— 见上面：它对平板同样必要，所以已经无条件注入过了。
