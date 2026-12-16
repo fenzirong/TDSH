@@ -6,6 +6,39 @@
 
 ---
 
+## v1.0.2
+
+（`versionCode 79 → 80`。修复进入 DSH UI 后设置弹窗点不开的问题：设置补丁改用
+`sdSel()` 为每个选择器前缀逐项拼接后缀，消除 `SD_LIST` / `SD_DETAIL` 逗号拼接导致的
+`display:none!important` 误伤，并补充 `z-index: 1000 !important` 稳压侧栏之上；
+点击「API Key / 手机权限」本机入口时不再切换设置详情态。同签名，可直接覆盖安装。）
+
+| 变更 | 说明 | 修在哪 |
+| --- | --- | --- |
+| 设置弹窗可正常打开 | 新增 `sdSel()` 逐项分发选择器后缀，避免整个 `[data-dsh-settings="1"]` 被设为 `display:none!important` | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 设置弹窗层级 | 设置层补充 `z-index: 1000 !important`，稳压侧栏之上 | `tools/patch.js` & `assets/dsh-mobile.js` |
+| 本机入口不再误跳转 | 点击「API Key / 手机权限」时排除设置详情态切换，避免弹出原生页时底层设置页误跳转 | `tools/patch.js` & `assets/dsh-mobile.js` |
+
+### ① 修复设置弹窗点不开：逗号拼接补丁误伤整个设置层
+
+旧写法把公共选择器前缀拼成逗号分隔字符串（`SD` / `SD_LIST` / `SD_DETAIL`）后，
+再在尾部直接拼接 ` [data-dsh-seat="..."]` 等后缀，导致后缀只落到最后一个选择器上，
+其余选择器被误配成把整个 `[data-dsh-settings="1"]` 设为 `display:none!important`，
+于是进入 DSH UI 后设置弹窗点不开。
+
+本次改为 `sdSel()` 逐项分发选择器后缀：对每个前缀分别拼上同一个后缀，最后再用逗号连接
+（无后缀时即为原样拼接），彻底消除上述致命缺陷；同时给设置层补充
+`z-index: 1000 !important`，使其稳定压在侧栏之上。`tools/patch.js`（源）与
+`app/src/main/assets/dsh-mobile.js`（产物）保持逐字节同步。
+
+### ② 点击「API Key / 手机权限」本机入口时排除设置详情态切换
+
+设置分类点击处理器原本会把任何位于 `nav` 内的按钮都当作分类切换，弹出原生页时底层
+设置页也跟着跳转。现在把 `[data-dsh-appsettings]` 与 `[data-dsh-phoneperm]` 一并列入
+提前返回条件，点击「API Key / 手机权限」入口时不再切换设置详情态。
+
+---
+
 ## v1.0.1
 
 （`versionCode 78 → 79`。修复 `@deepseek-ai/dsh@0.2.2-rc.5` 侧边栏打开异常：

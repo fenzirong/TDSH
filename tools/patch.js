@@ -77,13 +77,24 @@
    * CSS 的规矩是"选择器列表里只要有一条不合法，整条规则作废"——
    * 混进去就等于在 Chrome < 105 的 WebView 上把这整套样式全丢掉。
    */
-  var SD = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"],'
-         + 'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"]';
+  function sdSel(prefixes, suffix) {
+    var out = [];
+    for (var i = 0; i < prefixes.length; i++) out.push(prefixes[i] + (suffix || ''));
+    return out.join(',');
+  }
+  var SD_P = [
+    'html[data-dsh-mobile="1"] [data-dsh-settings="1"]',
+    'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"]'
+  ];
   /* 列表态：同样写成"不是详情态就算列表态"，理由见下面那段注释 */
-  var SD_LIST = 'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [data-dsh-settings="1"],'
-              + 'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [role="dialog"][data-shortcut-modal="settings"]';
-  var SD_DETAIL = 'html[data-dsh-mobile="1"][data-dsh-view="detail"] [data-dsh-settings="1"],'
-                + 'html[data-dsh-mobile="1"][data-dsh-view="detail"] [role="dialog"][data-shortcut-modal="settings"]';
+  var SD_LIST_P = [
+    'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [data-dsh-settings="1"]',
+    'html[data-dsh-mobile="1"]:not([data-dsh-view="detail"]) [role="dialog"][data-shortcut-modal="settings"]'
+  ];
+  var SD_DETAIL_P = [
+    'html[data-dsh-mobile="1"][data-dsh-view="detail"] [data-dsh-settings="1"]',
+    'html[data-dsh-mobile="1"][data-dsh-view="detail"] [role="dialog"][data-shortcut-modal="settings"]'
+  ];
   /*
    * rc.5 的 4 座栅格 / 老的两栏布局，各要一套规则：
    *   · GRID   —— `nav > div` 就是 navList，必须竖向排列；
@@ -93,9 +104,13 @@
    * 是为了让 legacy 规则**只在 JS 明确判成两栏布局之后**才生效，
    * 免得 rc.5 首帧（标记还没打上）把 navList 横着闪一下。
    */
-  var SD_GRID = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"][data-dsh-settings-grid="1"],'
-              + 'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"][data-dsh-settings-grid="1"]';
-  var SD_LEGACY = 'html[data-dsh-mobile="1"] [data-dsh-settings="1"]:not([data-dsh-settings-grid="1"])';
+  var SD_GRID_P = [
+    'html[data-dsh-mobile="1"] [data-dsh-settings="1"][data-dsh-settings-grid="1"]',
+    'html[data-dsh-mobile="1"] [role="dialog"][data-shortcut-modal="settings"][data-dsh-settings-grid="1"]'
+  ];
+  var SD_LEGACY_P = [
+    'html[data-dsh-mobile="1"] [data-dsh-settings="1"]:not([data-dsh-settings-grid="1"])'
+  ];
 
   var CSS = [
     /*
@@ -139,8 +154,8 @@
      * 套到 4 座上就是"四个座位横向排一行、每个只剩 90px 宽"，
      * 于是分类按钮被压成竖条 —— 用户反馈的"设置界面全乱了"就是这个。
      */
-    SD + '{',
-    '  position:fixed!important;',
+    sdSel(SD_P, '') + '{',
+    '  position:fixed!important;z-index:1000!important;',
     '  top:0!important;left:0!important;right:0!important;bottom:0!important;',
     '  inset:0!important;',
     '  width:100vw!important;max-width:100vw!important;',
@@ -159,7 +174,7 @@
     '  padding-top:var(--dsh-status-bar,env(safe-area-inset-top,0px))!important;',
     '}',
     /* 4 个座位统一盒模型：content-box 下 padding 会把宽度撑出屏幕，右侧被切掉 */
-    SD + '>*{',
+    sdSel(SD_P, '>*') + '{',
     '  box-sizing:border-box!important;min-width:0!important;max-width:100%!important;',
     '}',
     /*
@@ -178,13 +193,13 @@
      * 详情座就已经是隐藏的，闪不出来。
      */
     /* 列表态：顶部标题行（左边「设置」，右边我们注入的关闭按钮） */
-    SD_LIST + ' [data-dsh-seat="navTitle"]{',
+    sdSel(SD_LIST_P, ' [data-dsh-seat="navTitle"]') + '{',
     '  display:flex!important;align-items:center!important;',
     '  justify-content:space-between!important;width:100%!important;',
     '  flex:0 0 auto!important;padding:14px 16px!important;',
     '}',
     /* 列表态：分类列表整块占满剩余高度，自己纵向滚动 */
-    SD_LIST + ' [data-dsh-seat="nav"]{',
+    sdSel(SD_LIST_P, ' [data-dsh-seat="nav"]') + '{',
     '  display:flex!important;flex-direction:column!important;flex:1 1 auto!important;',
     '  width:100%!important;max-width:100%!important;',
     '  overflow-y:auto!important;padding:8px 12px 24px!important;',
@@ -198,41 +213,41 @@
      * 这正是用户说的"设置里的分类横着跑出去了"。
      *
      * 老的两栏布局里 `nav > div:first-child` 确实是标题行，所以给 legacy
-     * 单独留一条（见 SD_LEGACY）—— 两边各管各的，不再互相踩。
+     * 单独留一条（见 SD_LEGACY_P）—— 两边各管各的，不再互相踩。
      */
-    SD_GRID + ' [data-dsh-seat="nav"]>div{',
+    sdSel(SD_GRID_P, ' [data-dsh-seat="nav"]>div') + '{',
     '  display:flex!important;flex-direction:column!important;',
     '  width:100%!important;gap:4px!important;',
     '}',
     /* legacy：nav 的第一行是「设置 + 返回」标题行，保持横向两端对齐 */
-    SD_LEGACY + ' [data-dsh-seat="nav"]>div:first-child{',
+    sdSel(SD_LEGACY_P, ' [data-dsh-seat="nav"]>div:first-child') + '{',
     '  display:flex!important;align-items:center!important;',
     '  justify-content:space-between!important;width:100%!important;',
     '}',
     /* 列表态：只藏「标题栏」和「内容座」这两个座位 —— 绝不藏所有 > div */
-    SD_LIST + ' [data-dsh-seat="header"],',
-    SD_LIST + ' [data-dsh-seat="options"]{display:none!important;}',
+    sdSel(SD_LIST_P, ' [data-dsh-seat="header"]') + ',',
+    sdSel(SD_LIST_P, ' [data-dsh-seat="options"]') + '{display:none!important;}',
     /* 详情态：藏左栏两座 */
-    SD_DETAIL + ' [data-dsh-seat="navTitle"],',
-    SD_DETAIL + ' [data-dsh-seat="nav"]{display:none!important;}',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="navTitle"]') + ',',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="nav"]') + '{display:none!important;}',
     /* 详情态：显示头部（「‹ 设置」返回按钮 + 原生 ✕ 关闭按钮） */
-    SD_DETAIL + ' [data-dsh-seat="header"]{',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="header"]') + '{',
     '  display:flex!important;align-items:center!important;gap:8px!important;',
     '  width:100%!important;flex:0 0 auto!important;padding:12px 16px!important;',
     '}',
-    SD_DETAIL + ' [data-dsh-seat="header"]>*{flex:0 0 auto!important;}',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="header"]>*') + '{flex:0 0 auto!important;}',
     /* 详情态：显示内容座，整屏宽度 + 自己纵向滚动 */
-    SD_DETAIL + ' [data-dsh-seat="options"]{',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="options"]') + '{',
     '  display:block!important;flex:1 1 auto!important;',
     '  width:100%!important;max-width:100%!important;min-width:0!important;',
     '  overflow-y:auto!important;padding:12px 16px 32px!important;',
     '}',
     /* 分类按钮拉满宽度，好点；但要排除我们自己注入的返回/关闭按钮，
        否则它会被这条规则撑到屏幕外 */
-    SD + ' [data-dsh-seat="nav"] button:not([data-dsh-close]):not([data-dsh-back]){',
+    sdSel(SD_P, ' [data-dsh-seat="nav"] button:not([data-dsh-close]):not([data-dsh-back])') + '{',
     '  width:100%!important;justify-content:flex-start!important;',
     '}',
-    SD + ' [data-dsh-close]{width:auto!important;flex:0 0 auto!important;}',
+    sdSel(SD_P, ' [data-dsh-close]') + '{width:auto!important;flex:0 0 auto!important;}',
     /*
      * 内容座内部：让它真正吃到整屏宽度。
      *
@@ -240,15 +255,15 @@
      * padding 会被加在宽度之外（实测 360 + 24×2 = 408px），右侧直接被切掉。
      * 所以必须同时改 box-sizing，并把 max-width 收到 100%（而不是 none）。
      */
-    SD + ' [data-dsh-seat="options"],',
-    SD + ' [data-dsh-seat="options"] *{',
+    sdSel(SD_P, ' [data-dsh-seat="options"]') + ',',
+    sdSel(SD_P, ' [data-dsh-seat="options"] *') + '{',
     '  box-sizing:border-box!important;',
     '  max-width:100%!important;',
     '}',
-    SD_DETAIL + ' [data-dsh-seat="options"]>div{width:100%!important;}',
+    sdSel(SD_DETAIL_P, ' [data-dsh-seat="options"]>div') + '{width:100%!important;}',
     /* 标题行里的文字与按钮都不许被压缩，否则「设置」会被挤成一字一行 */
-    SD + ' [data-dsh-seat="navTitle"]>*,',
-    SD + ' [data-dsh-seat="header"]>*{',
+    sdSel(SD_P, ' [data-dsh-seat="navTitle"]>*') + ',',
+    sdSel(SD_P, ' [data-dsh-seat="header"]>*') + '{',
     '  white-space:nowrap!important;',
     '}',
     /* 返回按钮 */
@@ -3263,7 +3278,7 @@ function patchDownloads() {
     if (!t || !t.closest) return;
     // 我们自己注入的「返回 / 关闭」也在 nav 里，但它们各自有处理器，
     // 别在这里先把状态切成 detail（虽然随后会被改回 list，但没必要来回跳）
-    if (t.closest('[data-dsh-back],[data-dsh-close]')) return;
+    if (t.closest('[data-dsh-back],[data-dsh-close],[data-dsh-appsettings],[data-dsh-phoneperm]')) return;
     var cell = t.closest('[role="dialog"] > nav button');
     if (cell) {
       root.setAttribute('data-dsh-view', 'detail');
